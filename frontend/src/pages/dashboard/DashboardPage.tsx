@@ -475,6 +475,7 @@ const SYNC_STEP_NAMES: Record<string, string> = {
   work: "ชั่วโมงทำงาน",
   maintenance: "ใบแจ้งซ่อม",
   unmatched: "รายการที่ยังจับคู่ทะเบียนรถ/เครื่องจักร/หน่วยงานไม่ได้",
+  po_spend: "ยอด PO (Mine PO Spend)",
 };
 
 function DashboardSkeleton() {

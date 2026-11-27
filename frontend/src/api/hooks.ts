@@ -114,7 +114,10 @@ export function useSyncAll() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: () => unwrap(api.POST('/api/sync/')),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['dashboard'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['dashboard'] })
+      qc.invalidateQueries({ queryKey: ['po-spend'] })
+    },
   })
 }
 

@@ -1,8 +1,12 @@
+import { Download, Loader2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import Chart from 'react-apexcharts'
 
-import { usePoSpend, type PoSpend, type PoSpendMine } from '@/api/hooks'
+import { toast } from 'sonner'
+
+import { usePoSpend, useSyncAll, type PoSpend, type PoSpendMine } from '@/api/hooks'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
 import {
   Select,
   SelectContent,
@@ -39,6 +43,20 @@ export default function PoSpendPage() {
   const me = useCurrentUser()
   const params = useDashboardParams(me)
   const { data, isLoading, error } = usePoSpend(params.company, params.year)
+  const sync = useSyncAll()
+
+  // ปุ่ม "อัปเดตข้อมูล" (เฉพาะ superuser) ดึงทุกอย่างจาก webstock เหมือนหน้า Maintenance แล้วบอกผลของยอด PO
+  const runSync = () =>
+    toast.promise(sync.mutateAsync(), {
+      loading: 'กำลังดึงข้อมูลจาก webstock…',
+      success: (res) => {
+        const summary = (res.result as { summary?: Record<string, boolean> }).summary ?? {}
+        return summary.po_spend === false
+          ? 'อัปเดตข้อมูลอื่นแล้ว แต่ยอด PO ดึงไม่ได้ (webstock ยังไม่มี API ยอด PO หรือไม่ส่งข้อมูลมา)'
+          : 'อัปเดตข้อมูลแล้ว'
+      },
+      error: (err: Error) => `อัปเดตข้อมูลไม่สำเร็จ: ${err.message}`,
+    })
 
   if (!params.company) {
     return (
@@ -68,6 +86,17 @@ export default function PoSpendPage() {
               ยอดเงินรวม VAT เดือนนับตามวันที่ PO
             </p>
           </div>
+          <div className="flex flex-wrap items-center gap-3">
+          {me.user.is_superuser && (
+            <Button
+              onClick={runSync}
+              disabled={sync.isPending}
+              className="bg-signal text-signal-foreground hover:bg-signal/90"
+            >
+              {sync.isPending ? <Loader2 className="animate-spin" /> : <Download />}
+              อัปเดตข้อมูล
+            </Button>
+          )}
           {data && (
             <label className="flex items-center gap-2 text-sm">
               ปี
@@ -88,6 +117,7 @@ export default function PoSpendPage() {
               </Select>
             </label>
           )}
+          </div>
         </div>
         {error && (
           <Alert variant="destructive">
@@ -390,6 +420,10 @@ function MinePanel({
     const tags = mine.drivers.filter((d) => d.month === i).map((d) => d.tag)
     return tags.length ? `${label} ${tags.join('')}` : label
   })
+  // ทศนิยมของแกนเท่ากันทั้งกราฟ ตามยอดสูงสุดของเหมือง (เหมืองยอดน้อยไม่ขึ้นเป็น 0.0 ทุกช่อง)
+  const monthly = labels.map((_, i) => sum(nonOil.map((t) => mine.types[t.code][i])))
+  const peak = Math.max(0, ...monthly) / 1e6
+  const digits = peak >= 1 ? 1 : peak >= 0.1 ? 2 : 3
   return (
     <figure className="m-0 flex min-w-0 flex-col rounded-xl border bg-card">
       <figcaption className="flex items-baseline justify-between gap-2 px-4 pt-3">
@@ -413,10 +447,14 @@ function MinePanel({
           colors: nonOil.map((t) => colorOf[t.code]),
           legend: { show: false },
           xaxis: { categories: tagged, labels: { style: { fontSize: '10px' } } },
-          yaxis: { labels: { formatter: (v) => (v == null ? '' : v.toFixed(v !== 0 && Math.abs(v) < 1 ? 2 : 1)) } },
+          yaxis: {
+            min: 0,
+            tickAmount: 4,
+            labels: { formatter: (v) => (v == null ? '' : v.toFixed(digits)) },
+          },
           dataLabels: { enabled: false },
           plotOptions: { bar: { columnWidth: '65%' } },
-          tooltip: { y: { formatter: (v) => (v == null ? '-' : `${v.toFixed(2)} ล้านบาท`) } },
+          tooltip: { y: { formatter: (v) => (v == null ? '-' : `${num(v * 1e6, 0)} บาท`) } },
         })}
       />
       <div className="overflow-x-auto overflow-y-hidden px-4 text-xs tabular-nums">

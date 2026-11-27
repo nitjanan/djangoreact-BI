@@ -2,6 +2,11 @@
 __pycache__/
 *.py[cod]
 .venv/
+venv/
+env/
+*.egg-info/
+.coverage
+htmlcov/
 .pytest_cache/
 .ruff_cache/
 backend/staticfiles/
