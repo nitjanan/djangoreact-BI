@@ -545,3 +545,73 @@ class ReportSubscription(models.Model):
 
     def __str__(self):
         return f"{self.name} <{self.email}>" if self.name else self.email
+
+
+# PO SPEND (Mine PO Spend Dashboard) — สรุปจาก webstock /all/po/spend/summary/api/between/...
+class SummaryPoSpend(models.Model):
+    """ยอด PO (รวม VAT) ต่อเดือน/บริษัท/ประเภทค่าใช้จ่าย ประเภทและการจับคู่กลุ่มสินค้ากำหนดที่ webstock"""
+
+    summary_date = models.DateField(db_index=True)  # วันที่ 1 ของเดือน PO
+    branch_company = models.ForeignKey(BaseBranchCompany, on_delete=models.CASCADE)
+    spend_code = models.CharField(max_length=30, verbose_name="รหัสประเภท")
+    spend_name = models.CharField(max_length=255, verbose_name="ประเภทค่าใช้จ่าย")
+    is_oil = models.BooleanField(default=False)
+    amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    lines = models.IntegerField(default=0, verbose_name="จำนวนรายการ")
+    litres = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    largest_product = models.CharField(max_length=255, blank=True, default="")
+    largest_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+
+    class Meta:
+        db_table = "sum_po_spend"
+        ordering = ("summary_date", "branch_company_id", "spend_code")
+        verbose_name = "สรุปยอด PO ตามประเภทค่าใช้จ่าย"
+        verbose_name_plural = "สรุปยอด PO ตามประเภทค่าใช้จ่าย"
+
+
+class SummaryPoCount(models.Model):
+    """จำนวน PO น้ำมัน/ไม่ใช่น้ำมัน และจำนวนรถ/เครื่องจักรในบรรทัด PO ต่อเดือน/บริษัท"""
+
+    summary_date = models.DateField(db_index=True)
+    branch_company = models.ForeignKey(BaseBranchCompany, on_delete=models.CASCADE)
+    oil = models.IntegerField(default=0)
+    non_oil = models.IntegerField(default=0)
+    machines = models.IntegerField(default=0)
+
+    class Meta:
+        db_table = "sum_po_count"
+        ordering = ("summary_date", "branch_company_id")
+        verbose_name = "สรุปจำนวน PO"
+        verbose_name_plural = "สรุปจำนวน PO"
+
+
+class SummaryPoBand(models.Model):
+    """จำนวน/ยอด PO แยกตามช่วงมูลค่า (band 0 = 0-10K … 10 = เกิน 100K) ต่อเดือน/บริษัท/น้ำมันหรือไม่"""
+
+    summary_date = models.DateField(db_index=True)
+    branch_company = models.ForeignKey(BaseBranchCompany, on_delete=models.CASCADE)
+    is_oil = models.BooleanField(default=False)
+    band = models.PositiveSmallIntegerField()
+    count = models.IntegerField(default=0)
+    amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+
+    class Meta:
+        db_table = "sum_po_band"
+        ordering = ("summary_date", "branch_company_id", "is_oil", "band")
+        verbose_name = "สรุป PO ตามช่วงมูลค่า"
+        verbose_name_plural = "สรุป PO ตามช่วงมูลค่า"
+
+
+class SummaryMarketOilPrice(models.Model):
+    """ราคาดีเซล B7 บางจาก กทม. เฉลี่ยรายเดือน (webstock ดึง/ให้กรอก) ใช้เทียบราคาที่จ่ายใน PO"""
+
+    summary_date = models.DateField(unique=True)
+    price = models.DecimalField(max_digits=8, decimal_places=2)
+    days = models.IntegerField(default=0, verbose_name="จำนวนวันที่ใช้คำนวณ")
+    is_manual = models.BooleanField(default=False, verbose_name="กรอกเอง")
+
+    class Meta:
+        db_table = "sum_market_oil_price"
+        ordering = ("summary_date",)
+        verbose_name = "ราคาน้ำมันตลาดรายเดือน"
+        verbose_name_plural = "ราคาน้ำมันตลาดรายเดือน"
