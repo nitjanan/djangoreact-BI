@@ -22,6 +22,7 @@ urlpatterns = [
     ),
     path("me/", views.MeView.as_view(), name="me"),
     path("dashboard/", views.DashboardView.as_view(), name="dashboard"),
+    path("po-spend/", views.PoSpendView.as_view(), name="po-spend"),
     path("car-history/<int:car_id>/", views.CarHistoryView.as_view(), name="car-history"),
     path("sync/", views.SyncAllView.as_view(), name="sync-all"),
     path("sync/summary/", views.SyncSummaryView.as_view(), name="sync-summary"),

@@ -801,3 +801,8 @@ class CarHistorySerializer(serializers.Serializer):
 class SyncResultSerializer(serializers.Serializer):
     status = serializers.CharField()
     result = serializers.DictField()
+
+
+class PoSpendQuerySerializer(serializers.Serializer):
+    company = serializers.CharField(help_text='รหัสบริษัท (BaseBranchCompany.code) หรือ "ALL"')
+    year = serializers.IntegerField(required=False, min_value=2000, max_value=2100)
