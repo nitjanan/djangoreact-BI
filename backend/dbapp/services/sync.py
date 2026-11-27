@@ -22,7 +22,11 @@ from dbapp.models import (
     SummaryCarJob,
     SummaryMaintenance,
     SummaryMaintenancePart,
+    SummaryMarketOilPrice,
     SummaryOil,
+    SummaryPoBand,
+    SummaryPoCount,
+    SummaryPoSpend,
     SummaryRepair,
     SummaryRepairDoc,
     SummaryUnmatched,
@@ -405,6 +409,86 @@ def _process_fields(process, reported_at, item):
     return fields
 
 
+def _month_date(value):
+    """'2026-01' -> date(2026, 1, 1)"""
+    year, month = value.split("-")
+    return date(int(year), int(month), 1)
+
+
+@transaction.atomic
+def sync_po_spend(start_date, end_date):
+    """ยอด PO สรุป (Mine PO Spend Dashboard) webstock สรุปมาแล้ว: ประเภทค่าใช้จ่าย จำนวน PO
+    ช่วงมูลค่า และราคาน้ำมันตลาด (webstock รุ่นเก่าไม่มี API นี้ -> ข้าม)"""
+    url = f"{get_base_url()}/all/po/spend/summary/api/between/{start_date}/{end_date}/"
+    data = get_api_data(url)
+    if not isinstance(data, dict) or "paycategory" not in data:
+        return False
+
+    company_ids = dict(BaseBranchCompany.objects.values_list("code", "id"))
+
+    def company(row):
+        return company_ids.get(row["company"])
+
+    spend = [
+        SummaryPoSpend(
+            summary_date=_month_date(row["month"]),
+            branch_company_id=company(row),
+            spend_code=cat["code"][:30],
+            spend_name=cat["name"][:255],
+            is_oil=bool(cat.get("is_oil")),
+            amount=row["amount"],
+            lines=row["lines"],
+            litres=row.get("litres") or 0,
+            largest_product=((row.get("largest") or {}).get("product") or "")[:255],
+            largest_amount=(row.get("largest") or {}).get("amount") or 0,
+        )
+        for cat in data["paycategory"]
+        for row in cat["data"]
+        if company(row)
+    ]
+    machines = {(m["company"], m["month"]): m["count"] for m in data.get("machines", [])}
+    counts = [
+        SummaryPoCount(
+            summary_date=_month_date(row["month"]),
+            branch_company_id=company(row),
+            oil=row["oil"],
+            non_oil=row["non_oil"],
+            machines=machines.get((row["company"], row["month"]), 0),
+        )
+        for row in data["po_count"]
+        if company(row)
+    ]
+    bands = [
+        SummaryPoBand(
+            summary_date=_month_date(row["month"]),
+            branch_company_id=company(row),
+            is_oil=bool(row["oil"]),
+            band=row["band"],
+            count=row["count"],
+            amount=row["amount"],
+        )
+        for row in data["amount_band"]
+        if company(row)
+    ]
+    prices = [
+        SummaryMarketOilPrice(
+            summary_date=_month_date(row["month"]),
+            price=row["price"],
+            days=row.get("days") or 0,
+            is_manual=bool(row.get("manual")),
+        )
+        for row in data.get("market_price", [])
+    ]
+
+    for model in (SummaryPoSpend, SummaryPoCount, SummaryPoBand, SummaryMarketOilPrice):
+        _delete_range(model, start_date, end_date)
+    SummaryPoSpend.objects.bulk_create(spend, batch_size=1000)
+    SummaryPoCount.objects.bulk_create(counts, batch_size=1000)
+    SummaryPoBand.objects.bulk_create(bands, batch_size=1000)
+    SummaryMarketOilPrice.objects.bulk_create(prices)
+    return True
+
+
 def _safe_step(name, func, *args):
     """รันทีละขั้น: ขั้นไหนพังให้ rollback เฉพาะขั้นนั้น (แต่ละขั้นเป็น atomic) แล้วทำขั้นถัดไปต่อ"""
     try:
@@ -424,6 +508,7 @@ def sync_summary(start_date, end_date):
         "maintenance": _safe_step("maintenance", sync_maintenance),
         "repair_docs": _safe_step("repair_docs", sync_repair_docs, start_date, end_date),
         "unmatched": _safe_step("unmatched", sync_unmatched, start_date, end_date),
+        "po_spend": _safe_step("po_spend", sync_po_spend, start_date, end_date),
     }
 
 
