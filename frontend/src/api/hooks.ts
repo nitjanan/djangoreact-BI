@@ -117,3 +117,51 @@ export function useSyncAll() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['dashboard'] }),
   })
 }
+
+/** ข้อมูลหน้า Mine PO Spend (backend: dbapp/services/po_spend.py) */
+export type PoSpendType = { code: string; name: string; is_oil: boolean }
+export type PoSpendDriver = {
+  month: number
+  tag: string
+  code: string
+  amount: number
+  usual: number
+  product?: string
+  product_amount?: number
+}
+export type PoSpendBands = { cnt: number[]; val: number[] }
+export type PoSpendMine = {
+  code: string
+  name: string
+  types: Record<string, number[]>
+  litres: number[]
+  po: { oil: number[]; non: number[] }
+  bands: { oil: PoSpendBands; non: PoSpendBands }
+  machines: number[]
+  drivers: PoSpendDriver[]
+  nf_med: number
+  total: number
+}
+export type PoSpend = {
+  year: number
+  years: number[]
+  months: string[]
+  partial_month: boolean
+  types: PoSpendType[]
+  mines: PoSpendMine[]
+  market: (number | null)[]
+}
+
+export function usePoSpend(company: string | null, year: number | null) {
+  return useQuery({
+    queryKey: ['po-spend', company, year] as const,
+    queryFn: async () =>
+      (await unwrap(
+        api.GET('/api/po-spend/', {
+          params: { query: { company: company!, ...(year ? { year } : {}) } },
+        }),
+      )) as unknown as PoSpend,
+    enabled: company !== null,
+    placeholderData: keepPreviousData,
+  })
+}
