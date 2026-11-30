@@ -1599,6 +1599,8 @@ export interface operations {
             query: {
                 /** @description รหัสบริษัท (BaseBranchCompany.code) หรือ "ALL" */
                 company: string;
+                month_from?: number | null;
+                month_to?: number | null;
                 year?: number;
             };
             header?: never;

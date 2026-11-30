@@ -241,7 +241,13 @@ class PoSpendView(APIView):
         query.is_valid(raise_exception=True)
         params = query.validated_data
         try:
-            data = build_po_spend(request.user, params["company"], params.get("year"))
+            data = build_po_spend(
+                request.user,
+                params["company"],
+                params.get("year"),
+                month_from=params["month_from"],
+                month_to=params["month_to"],
+            )
         except CompanyAccessDenied as exc:
             raise PermissionDenied("คุณไม่มีสิทธิ์ดูข้อมูลของบริษัทนี้") from exc
         return Response(data)

@@ -136,3 +136,32 @@ def test_po_spend_api_checks_company_access(user):
     client.force_authenticate(user)
     assert client.get("/api/po-spend/", {"company": "S1", "year": 2026}).status_code == 200
     assert client.get("/api/po-spend/", {"company": "R1"}).status_code == 403
+
+
+def test_month_range_cuts_months_and_bands(user, companies):
+    for month, amount in [(2, 500), (3, 700)]:
+        SummaryPoSpend.objects.create(
+            summary_date=date(2026, month, 1), branch_company=companies["S1"], spend_code="parts",
+            spend_name="อะไหล่", amount=amount,
+        )  # fmt: skip
+        SummaryPoBand.objects.create(
+            summary_date=date(2026, month, 1), branch_company=companies["S1"], band=0, count=month, amount=amount
+        )
+
+    data = build_po_spend(user, "S1", 2026, today=TODAY, month_from=2, month_to=3)
+
+    assert data["months"] == ["2026-02", "2026-03"]
+    assert (data["month_from"], data["month_to"], data["partial_month"]) == (2, 3, False)
+    mine = data["mines"][0]
+    assert mine["types"]["parts"] == [500.0, 700.0]
+    assert mine["bands"]["non"]["cnt"][0] == 5  # เฉพาะ PO ของ ก.พ. + มี.ค.
+    assert mine["total"] == 1200.0
+
+
+def test_month_range_api_params(user):
+    client = APIClient()
+    client.force_authenticate(user)
+    res = client.get("/api/po-spend/", {"company": "ALL", "year": 2026, "month_from": 1, "month_to": 1})
+    assert res.status_code == 200
+    assert res.json()["months"] == ["2026-01"]
+    assert client.get("/api/po-spend/", {"company": "ALL", "month_from": 13}).status_code == 400

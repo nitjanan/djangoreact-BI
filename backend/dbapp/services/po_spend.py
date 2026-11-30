@@ -120,12 +120,24 @@ def find_drivers(types, type_codes, oil_codes, litres, largest, baseline):
     return drivers, nf_med
 
 
-def build_po_spend(user, company_code, year=None, today=None):
+def month_window(n_months, month_from=None, month_to=None):
+    """ช่วงเดือนที่แสดง เป็น index (เริ่ม 0) ไม่ระบุ = ทั้งปี (ม.ค. ถึงเดือนล่าสุด)"""
+    lo = max(1, month_from or 1)
+    hi = min(n_months, month_to or n_months)
+    if lo > hi:
+        lo = hi = max(1, min(lo, n_months))
+    return lo - 1, hi
+
+
+def build_po_spend(user, company_code, year=None, today=None, month_from=None, month_to=None):
+    """คำนวณทั้งปีก่อน (ค่าปกติ/แท็กยอดพุ่งใช้ทุกเดือนที่จบแล้วของปี) แล้วตัดเหลือช่วงเดือนที่เลือก
+    ช่วงมูลค่า PO ไม่มีมิติเดือน จึงนับเฉพาะ PO ในช่วงที่เลือกตั้งแต่ตอน query"""
     today = today or date.today()
     year = year or today.year
     company_ids = resolve_company_ids(user, company_code)
 
     n_months = month_count(year, today)
+    lo, hi = month_window(n_months, month_from, month_to)
     months = [f"{year}-{m:02d}" for m in range(1, n_months + 1)]
     # เดือนปัจจุบันยังไม่จบ ไม่ใช้เป็นฐานของมัธยฐาน
     partial = year == today.year and n_months == today.month
@@ -134,7 +146,14 @@ def build_po_spend(user, company_code, year=None, today=None):
     period = dict(summary_date__year=year, summary_date__month__lte=n_months, branch_company_id__in=company_ids)
     spend_rows = list(SummaryPoSpend.objects.filter(**period).values())
     count_rows = list(SummaryPoCount.objects.filter(**period).values())
-    band_rows = list(SummaryPoBand.objects.filter(**period).values())
+    band_rows = list(
+        SummaryPoBand.objects.filter(
+            summary_date__year=year,
+            summary_date__month__gte=lo + 1,
+            summary_date__month__lte=hi,
+            branch_company_id__in=company_ids,
+        ).values()
+    )
 
     # ประเภทตามลำดับที่ webstock ส่งมา (sync เก็บตามลำดับ id) ให้ "ยังไม่จับคู่" อยู่ท้ายสุด
     types = {}
@@ -175,6 +194,9 @@ def build_po_spend(user, company_code, year=None, today=None):
         band["cnt"][row["band"]] += row["count"]
         band["val"][row["band"]] += float(row["amount"])
 
+    def cut(values):
+        return values[lo:hi]
+
     companies = {c.id: c for c in BaseBranchCompany.objects.filter(id__in=mines.keys())}
     result_mines = []
     for company_id, mine in mines.items():
@@ -182,19 +204,24 @@ def build_po_spend(user, company_code, year=None, today=None):
         drivers, nf_med = find_drivers(
             type_values, type_codes, oil_codes, mine["litres"], mine["largest"], baseline
         )
+        shown = {code: cut(values) for code, values in type_values.items()}
+        po = {k: cut(v) for k, v in mine["po"].items()}
+        if not any(map(any, shown.values())) and not any(po["oil"] + po["non"]):
+            continue  # ไม่มี PO ในช่วงเดือนที่เลือก
         company = companies[company_id]
         result_mines.append(
             {
                 "code": company.code,
                 "name": company.name or company.code,
-                "types": type_values,
-                "litres": mine["litres"],
-                "po": mine["po"],
+                "types": shown,
+                "litres": cut(mine["litres"]),
+                "po": po,
                 "bands": mine["bands"],
-                "machines": mine["machines"],
-                "drivers": drivers,
+                "machines": cut(mine["machines"]),
+                # index เดือนของแท็กนับจากเดือนแรกของช่วงที่เลือก
+                "drivers": [{**d, "month": d["month"] - lo} for d in drivers if lo <= d["month"] < hi],
                 "nf_med": nf_med,
-                "total": sum(sum(v) for v in type_values.values()),
+                "total": sum(sum(v) for v in shown.values()),
             }
         )
     result_mines.sort(key=lambda m: -m["total"])
@@ -207,11 +234,14 @@ def build_po_spend(user, company_code, year=None, today=None):
     data = {
         "year": year,
         "years": available_years(company_ids, today),
-        "months": months,
-        "partial_month": partial,
+        "month_from": lo + 1,
+        "month_to": hi,
+        "last_month": n_months,
+        "months": cut(months),
+        "partial_month": partial and hi == n_months,
         "types": type_list,
         "mines": result_mines,
-        "market": [prices.get(i) for i in range(n_months)],
+        "market": cut([prices.get(i) for i in range(n_months)]),
     }
     data["insights"] = build_po_insights(data)
     return data
