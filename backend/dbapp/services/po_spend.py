@@ -25,6 +25,7 @@ from dbapp.models import (
     SummaryPoSpend,
 )
 from dbapp.services.dashboard import resolve_company_ids
+from dbapp.services.po_spend_insights import build_po_insights
 
 BANDS = 11
 UNMAPPED = "unmapped"
@@ -203,7 +204,7 @@ def build_po_spend(user, company_code, year=None, today=None):
         for p in SummaryMarketOilPrice.objects.filter(summary_date__year=year, summary_date__month__lte=n_months)
     }
 
-    return {
+    data = {
         "year": year,
         "years": available_years(company_ids, today),
         "months": months,
@@ -212,3 +213,5 @@ def build_po_spend(user, company_code, year=None, today=None):
         "mines": result_mines,
         "market": [prices.get(i) for i in range(n_months)],
     }
+    data["insights"] = build_po_insights(data)
+    return data
