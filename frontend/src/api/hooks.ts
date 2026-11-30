@@ -156,6 +156,10 @@ export type PoSpendInsight = {
 export type PoSpend = {
   year: number
   years: number[]
+  /** ช่วงเดือนที่แสดง (1-12) และเดือนล่าสุดที่มีของปีนั้น */
+  month_from: number
+  month_to: number
+  last_month: number
   months: string[]
   partial_month: boolean
   types: PoSpendType[]
@@ -164,13 +168,25 @@ export type PoSpend = {
   insights: PoSpendInsight[]
 }
 
-export function usePoSpend(company: string | null, year: number | null) {
+export function usePoSpend(
+  company: string | null,
+  year: number | null,
+  monthFrom: number | null = null,
+  monthTo: number | null = null,
+) {
   return useQuery({
-    queryKey: ['po-spend', company, year] as const,
+    queryKey: ['po-spend', company, year, monthFrom, monthTo] as const,
     queryFn: async () =>
       (await unwrap(
         api.GET('/api/po-spend/', {
-          params: { query: { company: company!, ...(year ? { year } : {}) } },
+          params: {
+            query: {
+              company: company!,
+              ...(year ? { year } : {}),
+              month_from: monthFrom,
+              month_to: monthTo,
+            },
+          },
         }),
       )) as unknown as PoSpend,
     enabled: company !== null,

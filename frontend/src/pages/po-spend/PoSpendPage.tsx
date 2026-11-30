@@ -10,7 +10,9 @@ import { Button } from '@/components/ui/button'
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
@@ -23,6 +25,7 @@ import { ChartCard } from '@/pages/dashboard/ChartCard'
 import { Kpi, KpiStrip } from '@/pages/dashboard/Kpi'
 import { Section } from '@/pages/dashboard/Section'
 import { TEXT, TEXT_MUTED, baseOptions } from '@/pages/dashboard/chart-theme'
+import { MONTHS_SHORT, PERIOD_OPTIONS, periodKey } from '@/pages/dashboard/period'
 
 import { PoSpendInsights } from './PoSpendInsights'
 
@@ -41,11 +44,12 @@ import {
 } from './po-spend-data'
 
 const ALL = 'ALL'
+const PERIOD_GROUPS = ['', 'ครึ่งปี', 'ไตรมาส', 'เดือน']
 
 export default function PoSpendPage() {
   const me = useCurrentUser()
   const params = useDashboardParams(me)
-  const { data, isLoading, error } = usePoSpend(params.company, params.year)
+  const { data, isLoading, error } = usePoSpend(params.company, params.year, params.monthFrom, params.monthTo)
   const sync = useSyncAll()
 
   // ปุ่ม "อัปเดตข้อมูล" (เฉพาะ superuser) ดึงทุกอย่างจาก webstock เหมือนหน้า Maintenance แล้วบอกผลของยอด PO
@@ -100,26 +104,7 @@ export default function PoSpendPage() {
               อัปเดตข้อมูล
             </Button>
           )}
-          {data && (
-            <label className="flex items-center gap-2 text-sm">
-              ปี
-              <Select
-                value={String(data.year)}
-                onValueChange={(v) => params.selectPeriod(Number(v), null, null)}
-              >
-                <SelectTrigger className="w-28" aria-label="เลือกปี">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {data.years.map((y) => (
-                    <SelectItem key={y} value={String(y)}>
-                      {y + 543}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </label>
-          )}
+          {data && <PeriodPicker data={data} onChange={params.selectPeriod} />}
           </div>
         </div>
         {error && (
@@ -134,7 +119,7 @@ export default function PoSpendPage() {
       {data && data.mines.length === 0 && (
         <Alert>
           <AlertDescription>
-            ยังไม่มีข้อมูล PO ของปีนี้ ให้ผู้ดูแลระบบกด "อัปเดตข้อมูล" ในหน้า Maintenance หรือรอรอบอัปเดตอัตโนมัติ
+            ยังไม่มีข้อมูล PO ในช่วงนี้ ลองเลือกช่วงเดือนอื่น หรือให้ผู้ดูแลระบบกด "อัปเดตข้อมูล"
           </AlertDescription>
         </Alert>
       )}
@@ -147,6 +132,79 @@ export default function PoSpendPage() {
         />
       )}
     </main>
+  )
+}
+
+/** ปี + ช่วงเดือน (ตัวเลือกเดียวกับหน้า Maintenance: ทั้งปี / ครึ่งปี / ไตรมาส / เดือน) */
+function PeriodPicker({
+  data,
+  onChange,
+}: {
+  data: PoSpend
+  onChange: (year: number, from: number | null, to: number | null) => void
+}) {
+  const wholeYear = data.month_from === 1 && data.month_to === data.last_month
+  const range = { from: data.month_from, to: data.month_to }
+  const selected = periodKey(range, data.last_month, wholeYear)
+  const customLabel =
+    range.from === range.to
+      ? MONTHS_SHORT[range.from - 1]
+      : `${MONTHS_SHORT[range.from - 1]}–${MONTHS_SHORT[range.to - 1]}`
+  return (
+    <div role="group" aria-label="ช่วงเวลา" className="flex flex-wrap items-center gap-2 text-sm">
+      <span>ปี</span>
+      <Select
+        value={String(data.year)}
+        onValueChange={(v) => {
+          const y = Number(v)
+          // ปีใหม่ยังไม่ถึงช่วงที่เลือก (เช่น ปีปัจจุบัน) -> กลับไปดูทั้งปี
+          if (wholeYear || y > data.year) onChange(y, null, null)
+          else onChange(y, range.from, range.to)
+        }}
+      >
+        <SelectTrigger className="w-24" aria-label="เลือกปี">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {data.years.map((y) => (
+            <SelectItem key={y} value={String(y)}>
+              {y + 543}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <span>เดือน</span>
+      <Select
+        value={selected}
+        onValueChange={(key) => {
+          const o = PERIOD_OPTIONS.find((p) => p.key === key)
+          if (!o) return
+          if (o.key === 'all') onChange(data.year, null, null)
+          else onChange(data.year, o.from, Math.min(o.to, data.last_month))
+        }}
+      >
+        <SelectTrigger className="w-52" aria-label="เลือกช่วงเดือน">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {selected === 'custom' && (
+            <SelectItem value="custom" disabled>
+              {customLabel}
+            </SelectItem>
+          )}
+          {PERIOD_GROUPS.map((group) => (
+            <SelectGroup key={group || 'all'}>
+              {group && <SelectLabel>{group}</SelectLabel>}
+              {PERIOD_OPTIONS.filter((o) => o.group === group).map((o) => (
+                <SelectItem key={o.key} value={o.key} disabled={o.from > data.last_month}>
+                  {o.label}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
   )
 }
 
