@@ -79,7 +79,14 @@ def test_latest_complete_month_jump():
 
 
 def test_many_small_pos_with_little_value():
-    m = mine("S1", fuel=[0.0] * 6, parts=[100_000.0] * 6, litres=[0.0] * 6, small=(90, 50_000.0), big=(10, 2e6))
+    m = mine(
+        "S1",
+        fuel=[0.0] * 6,
+        parts=[100_000.0] * 6,
+        litres=[0.0] * 6,
+        small=(90, 50_000.0),
+        big=(10, 2e6),
+    )
     items = build_po_insights(data([m]))
     assert "PO ใบละไม่เกิน 10,000 บาท มี 90% ของจำนวนใบ" in titles(items)
 
@@ -95,9 +102,13 @@ def test_mine_paying_more_per_litre_than_others():
 
 def test_items_sorted_by_severity_and_capped():
     spikes = [
-        {"month": 4, "tag": "R", "code": "parts", "amount": 900_000.0 + i, "usual": 100_000.0} for i in range(5)
+        {"month": 4, "tag": "R", "code": "parts", "amount": 900_000.0 + i, "usual": 100_000.0}
+        for i in range(5)
     ]
-    mines = [mine(f"M{i}", fuel=[0.0] * 6, parts=[100_000.0] * 6, litres=[0.0] * 6, drivers=spikes) for i in range(3)]
+    mines = [
+        mine(f"M{i}", fuel=[0.0] * 6, parts=[100_000.0] * 6, litres=[0.0] * 6, drivers=spikes)
+        for i in range(3)
+    ]
     items = build_po_insights(data(mines))
     order = {"high": 0, "medium": 1, "good": 2, "info": 3}
     assert [order[i["severity"]] for i in items] == sorted(order[i["severity"]] for i in items)

@@ -34,8 +34,8 @@ STOCK_SUMMARY = {
     ],
     "po_count": [{"company": "S1", "month": "2026-01", "oil": 1, "non_oil": 1}],
     "amount_band": [
-        {"company": "S1", "month": "2026-01", "oil": True, "band": 10, "label": ">100K", "count": 1, "amount": 160500.0},
-        {"company": "S1", "month": "2026-01", "oil": False, "band": 0, "label": "0-10K", "count": 1, "amount": 1070.0},
+        {"company": "S1", "month": "2026-01", "oil": True, "band": 10, "label": ">100K", "count": 1, "amount": 160500.0},  # noqa: E501
+        {"company": "S1", "month": "2026-01", "oil": False, "band": 0, "label": "0-10K", "count": 1, "amount": 1070.0},  # noqa: E501
     ],
     "machines": [{"company": "S1", "month": "2026-01", "count": 3}],
     "market_price": [{"month": "2026-01", "price": 29.94, "days": 20, "manual": False}],
@@ -54,7 +54,10 @@ def test_sync_po_spend_stores_rows_and_skips_unknown_company(companies, monkeypa
     monkeypatch.setattr(sync, "get_base_url", lambda: "http://stock")
     monkeypatch.setattr(sync, "get_api_data", lambda url, base_url=None: STOCK_SUMMARY)
     SummaryPoSpend.objects.create(
-        summary_date=date(2026, 1, 1), branch_company=companies["S1"], spend_code="old", spend_name="เก่า"
+        summary_date=date(2026, 1, 1),
+        branch_company=companies["S1"],
+        spend_code="old",
+        spend_name="เก่า",
     )
 
     assert sync.sync_po_spend(date(2026, 1, 1), TODAY) is True
@@ -71,7 +74,9 @@ def test_sync_po_spend_stores_rows_and_skips_unknown_company(companies, monkeypa
 def test_sync_po_spend_keeps_old_data_when_stock_has_no_api(companies, monkeypatch):
     monkeypatch.setattr(sync, "get_base_url", lambda: "http://stock")
     monkeypatch.setattr(sync, "get_api_data", lambda url, base_url=None: [])
-    SummaryPoCount.objects.create(summary_date=date(2026, 1, 1), branch_company=companies["S1"], oil=1)
+    SummaryPoCount.objects.create(
+        summary_date=date(2026, 1, 1), branch_company=companies["S1"], oil=1
+    )
 
     assert sync.sync_po_spend(date(2026, 1, 1), TODAY) is False
     assert SummaryPoCount.objects.count() == 1
@@ -113,7 +118,9 @@ def user(companies):
             summary_date=date(2026, 1, 1), branch_company=company, spend_code="parts",
             spend_name="อะไหล่", amount=amount,
         )  # fmt: skip
-        SummaryPoCount.objects.create(summary_date=date(2026, 1, 1), branch_company=company, non_oil=2)
+        SummaryPoCount.objects.create(
+            summary_date=date(2026, 1, 1), branch_company=company, non_oil=2
+        )
     SummaryMarketOilPrice.objects.create(summary_date=date(2026, 1, 1), price=29.94)
     return user
 
@@ -145,7 +152,11 @@ def test_month_range_cuts_months_and_bands(user, companies):
             spend_name="อะไหล่", amount=amount,
         )  # fmt: skip
         SummaryPoBand.objects.create(
-            summary_date=date(2026, month, 1), branch_company=companies["S1"], band=0, count=month, amount=amount
+            summary_date=date(2026, month, 1),
+            branch_company=companies["S1"],
+            band=0,
+            count=month,
+            amount=amount,
         )
 
     data = build_po_spend(user, "S1", 2026, today=TODAY, month_from=2, month_to=3)
@@ -161,7 +172,9 @@ def test_month_range_cuts_months_and_bands(user, companies):
 def test_month_range_api_params(user):
     client = APIClient()
     client.force_authenticate(user)
-    res = client.get("/api/po-spend/", {"company": "ALL", "year": 2026, "month_from": 1, "month_to": 1})
+    res = client.get(
+        "/api/po-spend/", {"company": "ALL", "year": 2026, "month_from": 1, "month_to": 1}
+    )
     assert res.status_code == 200
     assert res.json()["months"] == ["2026-01"]
     assert client.get("/api/po-spend/", {"company": "ALL", "month_from": 13}).status_code == 400

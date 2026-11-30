@@ -568,6 +568,9 @@ class SummaryPoSpend(models.Model):
         verbose_name = "สรุปยอด PO ตามประเภทค่าใช้จ่าย"
         verbose_name_plural = "สรุปยอด PO ตามประเภทค่าใช้จ่าย"
 
+    def __str__(self):
+        return f"{self.summary_date} {self.branch_company_id} {self.spend_code}"
+
 
 class SummaryPoCount(models.Model):
     """จำนวน PO น้ำมัน/ไม่ใช่น้ำมัน และจำนวนรถ/เครื่องจักรในบรรทัด PO ต่อเดือน/บริษัท"""
@@ -583,6 +586,9 @@ class SummaryPoCount(models.Model):
         ordering = ("summary_date", "branch_company_id")
         verbose_name = "สรุปจำนวน PO"
         verbose_name_plural = "สรุปจำนวน PO"
+
+    def __str__(self):
+        return f"{self.summary_date} {self.branch_company_id}"
 
 
 class SummaryPoBand(models.Model):
@@ -601,6 +607,9 @@ class SummaryPoBand(models.Model):
         verbose_name = "สรุป PO ตามช่วงมูลค่า"
         verbose_name_plural = "สรุป PO ตามช่วงมูลค่า"
 
+    def __str__(self):
+        return f"{self.summary_date} {self.branch_company_id} band {self.band}"
+
 
 class SummaryMarketOilPrice(models.Model):
     """ราคาดีเซล B7 บางจาก กทม. เฉลี่ยรายเดือน (webstock ดึง/ให้กรอก) ใช้เทียบราคาที่จ่ายใน PO"""
@@ -615,3 +624,6 @@ class SummaryMarketOilPrice(models.Model):
         ordering = ("summary_date",)
         verbose_name = "ราคาน้ำมันตลาดรายเดือน"
         verbose_name_plural = "ราคาน้ำมันตลาดรายเดือน"
+
+    def __str__(self):
+        return f"{self.summary_date} {self.price}"

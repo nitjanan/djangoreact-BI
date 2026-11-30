@@ -24,7 +24,20 @@ SMALL_PO_COUNT_SHARE = 0.6  # PO ใบละไม่เกิน 10,000 บา
 SMALL_PO_VALUE_SHARE = 0.1  # แต่มียอดรวมไม่ถึง 10% ของยอดทั้งหมด
 MAX_SPIKES = 3
 
-TH_MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]
+TH_MONTHS = [
+    "ม.ค.",
+    "ก.พ.",
+    "มี.ค.",
+    "เม.ย.",
+    "พ.ค.",
+    "มิ.ย.",
+    "ก.ค.",
+    "ส.ค.",
+    "ก.ย.",
+    "ต.ค.",
+    "พ.ย.",
+    "ธ.ค.",
+]
 
 
 def baht(value):
@@ -42,7 +55,14 @@ def month_label(data, i):
 
 
 def item(severity, title, detail, hint="", *, mine=None, section=None):
-    return {"severity": severity, "title": title, "detail": detail, "hint": hint, "mine": mine, "section": section}
+    return {
+        "severity": severity,
+        "title": title,
+        "detail": detail,
+        "hint": hint,
+        "mine": mine,
+        "section": section,
+    }
 
 
 def _sum(arrays, n):
@@ -87,20 +107,36 @@ def oil_price_vs_market(data):
     months = [i for i in range(n) if litres[i] >= MIN_LITRES and data["market"][i]]
     if not months:
         if sum(litres) and not any(data["market"]):
-            return [item(INFO, "ยังไม่มีราคาน้ำมันตลาดให้เทียบ",
-                         "มี PO น้ำมันแต่ยังไม่มีราคาตลาด B7 ของเดือนใดเลย",
-                         "กรอกราคาย้อนหลังในระบบ Stock: Dashboard PO → ราคาน้ำมันตลาดรายเดือน", section="oil")]
+            return [
+                item(
+                    INFO,
+                    "ยังไม่มีราคาน้ำมันตลาดให้เทียบ",
+                    "มี PO น้ำมันแต่ยังไม่มีราคาตลาด B7 ของเดือนใดเลย",
+                    "กรอกราคาย้อนหลังในระบบ Stock: Dashboard PO → ราคาน้ำมันตลาดรายเดือน",
+                    section="oil",
+                )
+            ]
         return []
     paid = sum(oil[i] for i in months) / sum(litres[i] for i in months)
     market = sum(data["market"][i] * litres[i] for i in months) / sum(litres[i] for i in months)
     gap = paid / market - 1
-    period = month_label(data, months[0]) + ("" if len(months) == 1 else f"–{month_label(data, months[-1])}")
-    detail = f"{period}: จ่ายเฉลี่ย {paid:,.2f} บาท/ลิตร เทียบราคาตลาด B7 {market:,.2f} บาท/ลิตร ({gap:+.0%})"
+    period = month_label(data, months[0]) + (
+        "" if len(months) == 1 else f"–{month_label(data, months[-1])}"
+    )
+    detail = (
+        f"{period}: จ่ายเฉลี่ย {paid:,.2f} บาท/ลิตร เทียบราคาตลาด B7 {market:,.2f} บาท/ลิตร ({gap:+.0%})"
+    )
     if gap > OIL_PRICE_GAP:
         extra = sum(litres[i] for i in months) * (paid - market)
-        return [item(HIGH, f"ซื้อน้ำมันแพงกว่าราคาตลาด {pct(gap)}",
-                     f"{detail} คิดเป็นเงินที่จ่ายเกินราว {baht(extra)}",
-                     "ดูราคาต่อลิตรของแต่ละผู้ขาย/เหมือง และเงื่อนไขราคาในสัญญา", section="oil")]
+        return [
+            item(
+                HIGH,
+                f"ซื้อน้ำมันแพงกว่าราคาตลาด {pct(gap)}",
+                f"{detail} คิดเป็นเงินที่จ่ายเกินราว {baht(extra)}",
+                "ดูราคาต่อลิตรของแต่ละผู้ขาย/เหมือง และเงื่อนไขราคาในสัญญา",
+                section="oil",
+            )
+        ]
     if gap < -OIL_PRICE_GAP:
         return [item(GOOD, f"ซื้อน้ำมันถูกกว่าราคาตลาด {pct(-gap)}", detail, section="oil")]
     return []
@@ -122,9 +158,16 @@ def mine_oil_price(data):
     gap = price / typical - 1
     if gap <= MINE_PRICE_GAP:
         return []
-    return [item(MEDIUM, f"{name} จ่ายค่าน้ำมันต่อลิตรสูงกว่าเหมืองอื่น",
-                 f"เฉลี่ย {price:,.2f} บาท/ลิตร ขณะที่เหมืองส่วนใหญ่ {typical:,.2f} บาท/ลิตร ({gap:+.0%})",
-                 "ตรวจผู้ขาย ค่าขนส่ง หรือการสั่งซื้อทีละน้อย", mine=code, section="oil")]
+    return [
+        item(
+            MEDIUM,
+            f"{name} จ่ายค่าน้ำมันต่อลิตรสูงกว่าเหมืองอื่น",
+            f"เฉลี่ย {price:,.2f} บาท/ลิตร ขณะที่เหมืองส่วนใหญ่ {typical:,.2f} บาท/ลิตร ({gap:+.0%})",
+            "ตรวจผู้ขาย ค่าขนส่ง หรือการสั่งซื้อทีละน้อย",
+            mine=code,
+            section="oil",
+        )
+    ]
 
 
 def latest_month_change(data):
@@ -142,8 +185,15 @@ def latest_month_change(data):
     label = month_label(data, last)
     detail = f"ยอด PO {label} {baht(totals[last])} เทียบเดือนปกติ {baht(usual)} ({change:+.0%})"
     if change > MONTH_CHANGE:
-        return [item(MEDIUM, f"ยอด PO เดือน{label}สูงกว่าปกติ", detail,
-                     "ดูประเภทและเหมืองที่เพิ่มขึ้นในหัวข้อ 1 และ 2", section="types")]
+        return [
+            item(
+                MEDIUM,
+                f"ยอด PO เดือน{label}สูงกว่าปกติ",
+                detail,
+                "ดูประเภทและเหมืองที่เพิ่มขึ้นในหัวข้อ 1 และ 2",
+                section="types",
+            )
+        ]
     if change < -MONTH_CHANGE:
         return [item(GOOD, f"ยอด PO เดือน{label}ต่ำกว่าปกติ", detail, section="types")]
     return []
@@ -162,15 +212,22 @@ def recent_spikes(data):
     ]
     out = []
     for _, mine, d in sorted(spikes, key=lambda s: -s[0])[:MAX_SPIKES]:
-        product = f" · รายการใหญ่สุด: {d['product']} {baht(d['product_amount'])}" if d.get("product") else ""
+        product = (
+            f" · รายการใหญ่สุด: {d['product']} {baht(d['product_amount'])}"
+            if d.get("product")
+            else ""
+        )
         usual = f"เทียบเดือนปกติ {baht(d['usual'])}" if d["usual"] else "เดือนก่อนหน้าแทบไม่มียอดประเภทนี้"
-        out.append(item(
-            HIGH if d["amount"] >= 3 * max(d["usual"], 1) else MEDIUM,
-            f"{mine['name']}: {names.get(d['code'], d['code'])} เดือน{month_label(data, d['month'])} สูงผิดปกติ",
-            f"{baht(d['amount'])} {usual}{product}",
-            "ตรวจว่าเป็นการซื้อครั้งเดียว (เช่น เครื่องจักรใหม่) หรือค่าใช้จ่ายที่จะเกิดต่อเนื่อง",
-            mine=mine["code"], section="mines",
-        ))
+        out.append(
+            item(
+                HIGH if d["amount"] >= 3 * max(d["usual"], 1) else MEDIUM,
+                f"{mine['name']}: {names.get(d['code'], d['code'])} เดือน{month_label(data, d['month'])} สูงผิดปกติ",  # noqa: E501
+                f"{baht(d['amount'])} {usual}{product}",
+                "ตรวจว่าเป็นการซื้อครั้งเดียว (เช่น เครื่องจักรใหม่) หรือค่าใช้จ่ายที่จะเกิดต่อเนื่อง",
+                mine=mine["code"],
+                section="mines",
+            )
+        )
     return out
 
 
@@ -181,20 +238,35 @@ def litre_spikes(data):
         return []
     last = complete[-1]
     found = sorted(
-        ((d["amount"] - d["usual"], m, d) for m in data["mines"] for d in m["drivers"]
-         if d["code"] == "litres" and d["month"] == last),
+        (
+            (d["amount"] - d["usual"], m, d)
+            for m in data["mines"]
+            for d in m["drivers"]
+            if d["code"] == "litres" and d["month"] == last
+        ),
         key=lambda x: -x[0],
     )
     if not found:
         return []
     listed = ", ".join(
-        f"{m['name']} {d['amount'] / 1000:,.0f} พันลิตร (ปกติ {d['usual'] / 1000:,.0f})" for _, m, d in found
+        f"{m['name']} {d['amount'] / 1000:,.0f} พันลิตร (ปกติ {d['usual'] / 1000:,.0f})"
+        for _, m, d in found
     )
-    title = (f"{found[0][1]['name']} ซื้อน้ำมันมากกว่าปกติ" if len(found) == 1
-             else f"{len(found)} เหมืองซื้อน้ำมันมากกว่าปกติ")
-    return [item(MEDIUM, f"{title} เดือน{month_label(data, last)}", listed,
-                 "เทียบกับชั่วโมงทำงานของเครื่องจักรในหน้า Maintenance ว่าเพิ่มขึ้นตามกันหรือไม่",
-                 mine=found[0][1]["code"] if len(found) == 1 else None, section="oil")]
+    title = (
+        f"{found[0][1]['name']} ซื้อน้ำมันมากกว่าปกติ"
+        if len(found) == 1
+        else f"{len(found)} เหมืองซื้อน้ำมันมากกว่าปกติ"
+    )
+    return [
+        item(
+            MEDIUM,
+            f"{title} เดือน{month_label(data, last)}",
+            listed,
+            "เทียบกับชั่วโมงทำงานของเครื่องจักรในหน้า Maintenance ว่าเพิ่มขึ้นตามกันหรือไม่",
+            mine=found[0][1]["code"] if len(found) == 1 else None,
+            section="oil",
+        )
+    ]
 
 
 def small_po_share(data):
@@ -212,19 +284,30 @@ def small_po_share(data):
     count_share, value_share = small_count / count, small_value / value
     if count_share < SMALL_PO_COUNT_SHARE or value_share > SMALL_PO_VALUE_SHARE:
         return []
-    return [item(INFO, f"PO ใบละไม่เกิน 10,000 บาท มี {pct(count_share)} ของจำนวนใบ",
-                 f"{small_count:,} จาก {count:,} ใบ แต่รวมเป็นเงินแค่ {pct(value_share)} ของยอดทั้งหมด ({baht(small_value)})",
-                 "งานจัดซื้อส่วนใหญ่อยู่ที่ใบเล็ก พิจารณารวมการสั่งซื้อหรือทำสัญญาราคาสำหรับของที่ซื้อบ่อย",
-                 section="bands")]
+    return [
+        item(
+            INFO,
+            f"PO ใบละไม่เกิน 10,000 บาท มี {pct(count_share)} ของจำนวนใบ",
+            f"{small_count:,} จาก {count:,} ใบ แต่รวมเป็นเงินแค่ {pct(value_share)} ของยอดทั้งหมด ({baht(small_value)})",  # noqa: E501
+            "งานจัดซื้อส่วนใหญ่อยู่ที่ใบเล็ก พิจารณารวมการสั่งซื้อหรือทำสัญญาราคาสำหรับของที่ซื้อบ่อย",
+            section="bands",
+        )
+    ]
 
 
 def unmapped_spend(data):
     total = sum(sum(m["types"].get("unmapped", [])) for m in data["mines"])
     if total <= 0:
         return []
-    return [item(INFO, "มียอด PO ที่ยังไม่ได้จับคู่ประเภทค่าใช้จ่าย",
-                 f"{baht(total)} อยู่ในกลุ่มสินค้าที่ยังไม่จับคู่ ตัวเลขแยกประเภทจึงยังไม่ครบ",
-                 "จับคู่ในระบบ Stock: Dashboard PO → จับคู่กลุ่มสินค้า", section="types")]
+    return [
+        item(
+            INFO,
+            "มียอด PO ที่ยังไม่ได้จับคู่ประเภทค่าใช้จ่าย",
+            f"{baht(total)} อยู่ในกลุ่มสินค้าที่ยังไม่จับคู่ ตัวเลขแยกประเภทจึงยังไม่ครบ",
+            "จับคู่ในระบบ Stock: Dashboard PO → จับคู่กลุ่มสินค้า",
+            section="types",
+        )
+    ]
 
 
 def top_mine(data):
@@ -237,9 +320,15 @@ def top_mine(data):
     mine = max(data["mines"], key=lambda m: m["total"])
     oil_codes = _oil_codes(data)
     oil = sum(sum(mine["types"].get(c, [])) for c in oil_codes)
-    return [item(INFO, f"{mine['name']} ใช้เงินมากที่สุด {pct(mine['total'] / total)} ของยอดทั้งหมด",
-                 f"{baht(mine['total'])} (น้ำมัน {pct(oil / mine['total']) if mine['total'] else '0%'})",
-                 mine=mine["code"], section="table")]
+    return [
+        item(
+            INFO,
+            f"{mine['name']} ใช้เงินมากที่สุด {pct(mine['total'] / total)} ของยอดทั้งหมด",
+            f"{baht(mine['total'])} (น้ำมัน {pct(oil / mine['total']) if mine['total'] else '0%'})",
+            mine=mine["code"],
+            section="table",
+        )
+    ]
 
 
 RULES = (

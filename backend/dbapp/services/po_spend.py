@@ -95,7 +95,9 @@ def find_drivers(types, type_codes, oil_codes, litres, largest, baseline):
             value = types[code][i]
             usual = _median([types[code][j] for j in baseline])
             above = value - usual
-            if value >= SPIKE_RATIO * usual and above >= max(SPIKE_MIN_BAHT, SPIKE_SHARE_OF_NON_OIL * nf_med):
+            if value >= SPIKE_RATIO * usual and above >= max(
+                SPIKE_MIN_BAHT, SPIKE_SHARE_OF_NON_OIL * nf_med
+            ):
                 spikes.append((above, code, value, usual))
         for _, code, value, usual in sorted(spikes, reverse=True)[:SPIKES_PER_MONTH]:
             product, product_amount = largest.get((code, i), ("", 0.0))
@@ -114,7 +116,13 @@ def find_drivers(types, type_codes, oil_codes, litres, largest, baseline):
         usual_litres = _median([litres[j] for j in baseline])
         if usual_litres > 0 and litres[i] > LITRE_RATIO * usual_litres:
             drivers.append(
-                {"month": i, "tag": "D", "code": "litres", "amount": litres[i], "usual": usual_litres}
+                {
+                    "month": i,
+                    "tag": "D",
+                    "code": "litres",
+                    "amount": litres[i],
+                    "usual": usual_litres,
+                }
             )
     drivers.sort(key=lambda d: (d["month"], d["tag"] == "D"))
     return drivers, nf_med
@@ -143,7 +151,11 @@ def build_po_spend(user, company_code, year=None, today=None, month_from=None, m
     partial = year == today.year and n_months == today.month
     baseline = list(range(n_months - 1 if partial else n_months))
 
-    period = dict(summary_date__year=year, summary_date__month__lte=n_months, branch_company_id__in=company_ids)
+    period = dict(
+        summary_date__year=year,
+        summary_date__month__lte=n_months,
+        branch_company_id__in=company_ids,
+    )
     spend_rows = list(SummaryPoSpend.objects.filter(**period).values())
     count_rows = list(SummaryPoCount.objects.filter(**period).values())
     band_rows = list(
@@ -158,7 +170,10 @@ def build_po_spend(user, company_code, year=None, today=None, month_from=None, m
     # ประเภทตามลำดับที่ webstock ส่งมา (sync เก็บตามลำดับ id) ให้ "ยังไม่จับคู่" อยู่ท้ายสุด
     types = {}
     for row in sorted(spend_rows, key=lambda r: r["id"]):
-        types.setdefault(row["spend_code"], {"code": row["spend_code"], "name": row["spend_name"], "is_oil": row["is_oil"]})
+        types.setdefault(
+            row["spend_code"],
+            {"code": row["spend_code"], "name": row["spend_name"], "is_oil": row["is_oil"]},
+        )
     type_list = sorted(types.values(), key=lambda t: t["code"] == UNMAPPED)
     type_codes = [t["code"] for t in type_list]
     oil_codes = {t["code"] for t in type_list if t["is_oil"]}
@@ -182,7 +197,10 @@ def build_po_spend(user, company_code, year=None, today=None, month_from=None, m
         mine["types"][row["spend_code"]][i] += float(row["amount"])
         if row["is_oil"]:
             mine["litres"][i] += float(row["litres"])
-        mine["largest"][(row["spend_code"], i)] = (row["largest_product"], float(row["largest_amount"]))
+        mine["largest"][(row["spend_code"], i)] = (
+            row["largest_product"],
+            float(row["largest_amount"]),
+        )
     for row in count_rows:
         mine = mines[row["branch_company_id"]]
         i = row["summary_date"].month - 1
@@ -219,7 +237,9 @@ def build_po_spend(user, company_code, year=None, today=None, month_from=None, m
                 "bands": mine["bands"],
                 "machines": cut(mine["machines"]),
                 # index เดือนของแท็กนับจากเดือนแรกของช่วงที่เลือก
-                "drivers": [{**d, "month": d["month"] - lo} for d in drivers if lo <= d["month"] < hi],
+                "drivers": [
+                    {**d, "month": d["month"] - lo} for d in drivers if lo <= d["month"] < hi
+                ],
                 "nf_med": nf_med,
                 "total": sum(sum(v) for v in shown.values()),
             }
@@ -228,7 +248,9 @@ def build_po_spend(user, company_code, year=None, today=None, month_from=None, m
 
     prices = {
         p.summary_date.month - 1: float(p.price)
-        for p in SummaryMarketOilPrice.objects.filter(summary_date__year=year, summary_date__month__lte=n_months)
+        for p in SummaryMarketOilPrice.objects.filter(
+            summary_date__year=year, summary_date__month__lte=n_months
+        )
     }
 
     data = {
