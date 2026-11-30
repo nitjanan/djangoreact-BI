@@ -24,6 +24,8 @@ import { Kpi, KpiStrip } from '@/pages/dashboard/Kpi'
 import { Section } from '@/pages/dashboard/Section'
 import { TEXT, TEXT_MUTED, baseOptions } from '@/pages/dashboard/chart-theme'
 
+import { PoSpendInsights } from './PoSpendInsights'
+
 import {
   BAND_LABELS,
   MARKET_COLOR,
@@ -33,6 +35,7 @@ import {
   millions,
   mineTypeTotal,
   monthLabels,
+  poSectionId,
   sum,
   typeColor,
 } from './po-spend-data'
@@ -194,23 +197,15 @@ function PoSpendSections({
 }) {
   const labels = monthLabels(data)
   const c = useMemo(() => combineMines(data), [data])
-  const unmapped = sum(c.types.unmapped ?? [])
   const partialNote = data.partial_month
     ? `* ${labels[labels.length - 1].replace('*', '')} ยังไม่จบเดือน`
     : undefined
 
   return (
     <>
-      {unmapped > 0 && (
-        <Alert>
-          <AlertDescription>
-            มียอด {num(unmapped, 0)} บาทจากกลุ่มสินค้าที่ยังไม่จับคู่กับประเภทค่าใช้จ่าย
-            (แสดงเป็น "ยังไม่จับคู่") ผู้ดูแลระบบจับคู่ได้ที่ Admin ของ Stock → จับคู่กลุ่มสินค้า → ประเภทค่าใช้จ่าย PO
-          </AlertDescription>
-        </Alert>
-      )}
+      <PoSpendInsights items={data.insights ?? []} isAll={isAll} onSelectMine={onSelectMine} />
 
-      <Section title="1 · ยอด PO รายเดือน แยกตามประเภทค่าใช้จ่าย">
+      <Section id={poSectionId('types')} title="1 · ยอด PO รายเดือน แยกตามประเภทค่าใช้จ่าย">
         <ChartCard
           title="ยอด PO รายเดือน"
           unit="ล้านบาท"
@@ -253,6 +248,7 @@ function PoSpendSections({
 
       {isAll && data.mines.length > 1 && (
         <Section
+          id={poSectionId('mines')}
           title="2 · แยกตามเหมือง"
           description="ยอดที่ไม่ใช่น้ำมันแยกประเภท (ล้านบาท) แต่ละเหมืองใช้สเกลของตัวเอง ตัวอักษรต่อท้ายเดือน = ประเภทที่ยอดพุ่งในเดือนนั้น"
         >
@@ -316,13 +312,14 @@ function PoSpendSections({
       </Section>
 
       <Section
+        id={poSectionId('table')}
         title="4 · ยอด PO ตามเหมืองและประเภทค่าใช้จ่าย"
         description={isAll ? 'ล้านบาท ทุกเดือน · กดแถวเพื่อดูเฉพาะเหมืองนั้น' : 'ล้านบาท ทุกเดือน'}
       >
         <MineTypeTable data={data} onSelect={isAll ? onSelectMine : undefined} />
       </Section>
 
-      <Section title="5 · น้ำมัน: ลิตรที่ซื้อ และราคาที่จ่าย">
+      <Section id={poSectionId('oil')} title="5 · น้ำมัน: ลิตรที่ซื้อ และราคาที่จ่าย">
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           <ChartCard
             title="น้ำมันที่ซื้อ"
@@ -353,6 +350,7 @@ function PoSpendSections({
       </Section>
 
       <Section
+        id={poSectionId('bands')}
         title="6 · PO ตามช่วงมูลค่า"
         description="จัด PO แต่ละใบลงช่วงตามยอดรวมทั้งสิ้น (รวม VAT) ขอบบนนับอยู่ในช่วงนั้น"
       >

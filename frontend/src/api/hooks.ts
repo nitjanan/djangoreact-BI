@@ -145,6 +145,14 @@ export type PoSpendMine = {
   nf_med: number
   total: number
 }
+export type PoSpendInsight = {
+  severity: 'high' | 'medium' | 'good' | 'info'
+  title: string
+  detail: string
+  hint: string
+  mine: string | null
+  section: string | null
+}
 export type PoSpend = {
   year: number
   years: number[]
@@ -153,6 +161,7 @@ export type PoSpend = {
   types: PoSpendType[]
   mines: PoSpendMine[]
   market: (number | null)[]
+  insights: PoSpendInsight[]
 }
 
 export function usePoSpend(company: string | null, year: number | null) {

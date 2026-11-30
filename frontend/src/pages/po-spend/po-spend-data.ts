@@ -78,3 +78,6 @@ export function mineTypeTotal(mine: PoSpendMine, code: string) {
 
 /** บาท -> ล้านบาท 2 ตำแหน่ง */
 export const millions = (v: number) => (v / 1_000_000).toFixed(2)
+
+/** id ของหัวข้อในหน้า Mine PO Spend ที่ข้อสังเกตลิงก์ไปได้ (types, mines, table, oil, bands) */
+export const poSectionId = (section: string) => `po-${section}`
