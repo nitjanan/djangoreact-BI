@@ -10,8 +10,8 @@
 
 from collections import defaultdict
 
-from dbapp.models import SummaryMaintenance, SummaryMaintenancePart
-from dbapp.services.dashboard import doc_event_key, ticketless_docs
+from dbapp.models import SummaryMaintenance, SummaryMaintenancePart, SummaryRepairDoc
+from dbapp.services.dashboard import UNKNOWN, doc_event_key, ticketless_docs
 
 TOP_PARTS = 15
 
@@ -70,6 +70,39 @@ def _top_parts(rows):
         :TOP_PARTS
     ]
     return [{**g, "jobs": len(g["jobs"])} for g in top]
+
+
+def repair_names(docnums):
+    """เลขที่ใบจ่าย -> ประเภทการซ่อม (note2 ของใบจ่ายเดียวกันใน Express)"""
+    names = {}
+    rows = SummaryRepairDoc.objects.filter(docnum__in=list(docnums)).values_list(
+        "docnum", "repair_name"
+    )
+    for docnum, name in rows:
+        if (name or "").strip():
+            names.setdefault(docnum, name.strip())
+    return names
+
+
+def top_by_type(rows):
+    """อะไหล่ที่ใช้มากที่สุด แยกตามประเภทการซ่อมของใบจ่าย เรียงตามมูลค่าอะไหล่ของประเภทนั้น
+
+    ใบจ่ายที่ไม่รู้ประเภท = "ไม่ระบุ" อยู่ท้าย
+    """
+    names = repair_names({r["docnum"] for r in rows})
+    groups = defaultdict(list)
+    for r in rows:
+        groups[names.get(r["docnum"]) or UNKNOWN].append(r)
+    result = [
+        {
+            "name": name,
+            "amount": sum(float(r["amount"]) for r in items),
+            "jobs": len({r["ext_id"] for r in items}),
+            "top": _top_parts(items),
+        }
+        for name, items in groups.items()
+    ]
+    return sorted(result, key=lambda g: (g["name"] == UNKNOWN, -g["amount"]))
 
 
 def doc_jobs(base_filter):
@@ -137,6 +170,7 @@ def build_parts(base_filter):
         "amount": amount,
         "amount_per_job": amount / repairs if repairs else None,
         "top": _top_parts(rows + doc_rows),
+        "by_type": top_by_type(rows + doc_rows),
     }
 
 

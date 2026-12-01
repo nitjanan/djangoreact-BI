@@ -45,12 +45,27 @@ const SIGNAL_TONE: Record<string, string> = {
 };
 
 export function Watchlist({
-  data,
+  data: raw,
   onSelectCar,
+  minReasons = 1,
 }: {
   data: Watchlist;
   onSelectCar: (carId: number, branchCompanyId: string) => void;
+  /** แสดงเฉพาะคันที่ติดอย่างน้อยกี่เรื่อง (แท็บเครื่องจักรโรงโม่ใช้ 2: ติด 1 เรื่องมีเกือบครึ่งแผนก) */
+  minReasons?: number;
 }) {
+  const cars0 = raw.cars.filter((c) => c.reasons.length >= minReasons);
+  const data: Watchlist =
+    minReasons > 1
+      ? {
+          ...raw,
+          cars: cars0,
+          reasons: raw.reasons.map((r) => ({
+            ...r,
+            count: cars0.filter((c) => c.reasons.some((x) => x.code === r.code)).length,
+          })),
+        }
+      : raw;
   const [showAll, setShowAll] = useState(false);
   const [reason, setReason] = useState<ReasonCode | null>(null);
   const filters = useExportFilters();
@@ -118,11 +133,12 @@ export function Watchlist({
     );
 
   return (
-    <div className="grid gap-4 rounded-xl border bg-card px-4 py-4">
+    // grid-cols-[minmax(0,1fr)]: ไม่ให้ตารางกว้างดันการ์ดเกินจอ ตารางเลื่อนในกรอบของมันเอง
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 rounded-xl border bg-card px-4 py-4">
       <div className="grid gap-1.5">
         <h3 className="text-sm font-medium">
           {num(data.cars.length, 0)} จาก {num(data.car_count, 0)}{" "}
-          คันติดเกณฑ์อย่างน้อย 1 เรื่อง
+          คันติดเกณฑ์อย่างน้อย {minReasons} เรื่อง
         </h3>
         <div
           className="flex flex-wrap gap-2"
@@ -159,7 +175,7 @@ export function Watchlist({
         </div>
       </div>
 
-      <div className="grid gap-1">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-sm font-medium">{SORT_NOTE[reason ?? "all"]}</h3>
           <Button

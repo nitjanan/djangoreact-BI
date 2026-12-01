@@ -197,6 +197,26 @@ def test_part_price_change_uses_edge_medians_and_skips_job_priced_items(co):
     assert result["compared"] == 1
 
 
+def test_part_price_history_for_requested_codes(co):
+    doc(co, date(2026, 1, 10), ("FILTER", 1, 100, "อะไหล่"), ("BOLT", 4, 40, "อะไหล่"))
+    doc(co, date(2026, 5, 10), ("FILTER", 1, 102, "อะไหล่"), ("LABOR", 1, 500, "อะไหล่"))
+    doc(co, date(2026, 6, 10), ("LABOR", 1, 5000, "อะไหล่"))
+
+    months = range(4, 7)
+    result = build_part_prices(scope(months), 2026, months, {"filter", "LABOR", "BOLT"})
+
+    # เปลี่ยนไม่ถึง 5% ก็ยังมีราคาเดิม/ล่าสุด · ราคาตามงานมีแต่ steady=False · ไม่ได้ใช้ในช่วงนี้ไม่มี
+    history = {h["stkcod"]: h for h in result["history"]}
+    assert set(history) == {"FILTER", "LABOR"}
+    assert history["LABOR"]["steady"] is False
+    h = history["FILTER"]
+    assert h["steady"] is True
+    assert (h["first_date"], h["first_price"]) == (date(2026, 1, 10), 100)
+    assert (h["last_date"], h["last_price"]) == (date(2026, 5, 10), 102)
+    assert h["change"] == pytest.approx(2) and h["times"] == 2
+    assert result["up"] == []
+
+
 # ------------------------------------------------------------ replacement
 
 

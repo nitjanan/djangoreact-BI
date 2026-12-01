@@ -96,6 +96,18 @@ export function useDashboard(query: DashboardQuery | null) {
 }
 
 /** ประวัติรถรายคัน (หน้า /car/:carId?company=<branch_company_id>) */
+export type MillsQuery = NonNullable<paths['/api/mills/']['get']['parameters']['query']>
+
+/** หน้าโรงโม่: ยอดผลิต (webweight) + ค่าซ่อม + เวลาที่เสีย */
+export function useMills(query: MillsQuery | null) {
+  return useQuery({
+    queryKey: ['mills', query] as const,
+    queryFn: () => unwrap(api.GET('/api/mills/', { params: { query: query! } })),
+    enabled: query !== null,
+    placeholderData: keepPreviousData,
+  })
+}
+
 export function useCarHistory(carId: number, branchCompanyId: string | null) {
   return useQuery({
     queryKey: ['car-history', carId, branchCompanyId] as const,
@@ -109,7 +121,19 @@ export function useCarHistory(carId: number, branchCompanyId: string | null) {
   })
 }
 
-/** ปุ่ม "อัปเดตข้อมูล" (เฉพาะ superuser) — ดึงจาก webstock แล้วโหลด dashboard ใหม่ */
+/** ปุ่ม "อัปเดต webweight" (เฉพาะ superuser) — ดึงข้อมูลผลิตทั้งหมดตั้งแต่ 1 ม.ค. 2024 แล้วโหลดใหม่ */
+export function useSyncWebweight() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => unwrap(api.POST('/api/sync/webweight/')),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['dashboard'] })
+      qc.invalidateQueries({ queryKey: ['mills'] })
+    },
+  })
+}
+
+/** ปุ่ม "อัปเดต webstock" (เฉพาะ superuser) — ดึงจาก webstock แล้วโหลด dashboard ใหม่ */
 export function useSyncAll() {
   const qc = useQueryClient()
   return useMutation({

@@ -92,6 +92,9 @@ class DashboardQuerySerializer(serializers.Serializer):
     brand = serializers.CharField(
         required=False, allow_null=True, allow_blank=True, default=None, max_length=100
     )
+    model = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True, default=None, max_length=100
+    )
     car_id = serializers.IntegerField(required=False, allow_null=True, default=None)
     branch_company_id = serializers.CharField(required=False, allow_null=True, default=None)
 
@@ -111,6 +114,7 @@ class DashboardFiltersSerializer(serializers.Serializer):
     unit_noun = serializers.CharField(help_text="ชื่อแผนกที่เลือก ใช้แทนคำว่า รถ บนหน้าเว็บ")
     car_type = serializers.IntegerField(allow_null=True)
     brand = serializers.CharField(allow_null=True, help_text="key ของยี่ห้อที่เลือก (BrandOption.key)")
+    model = serializers.CharField(allow_null=True, help_text="key ของรุ่นที่เลือก (ModelOption.key)")
     car_id = serializers.IntegerField(allow_null=True)
     branch_company_id = serializers.CharField(allow_null=True)
 
@@ -125,9 +129,15 @@ class CarRowSerializer(serializers.Serializer):
     brand = serializers.CharField(allow_null=True)
     car_model = serializers.CharField(allow_null=True)
     age = serializers.IntegerField(allow_null=True, help_text="อายุ (ปี) ณ ปีที่เลือก")
+    last_mile = serializers.FloatField(
+        allow_null=True, help_text="เลขไมล์ล่าสุดจากบันทึกการใช้รถ (ไม่ขึ้นกับช่วงที่เลือก)"
+    )
+    last_mile_date = serializers.DateField(allow_null=True)
     car_type_id = serializers.IntegerField(allow_null=True)
     car_type_name = serializers.CharField(allow_null=True)
-    percent_ma = serializers.FloatField()
+    percent_ma = serializers.FloatField(
+        allow_null=True, help_text="null = ไม่มีชั่วโมงที่โรงโม่วางแผนให้เทียบ"
+    )
     avg_work_per_day = serializers.FloatField()
     work_total = serializers.FloatField()
     oil_total = serializers.FloatField()
@@ -152,10 +162,21 @@ class CarTotalsSerializer(serializers.Serializer):
     liter_per_km = serializers.FloatField()
     repair_total = serializers.FloatField()
     repair_cost_per_hr = serializers.FloatField()
+    hours_only = serializers.BooleanField(
+        default=False, help_text="ต้นทุน/ชม. และอัตราน้ำมัน คิดเฉพาะรถที่มีชั่วโมง (เครื่องจักรโรงโม่)"
+    )
+    rated_cars = serializers.IntegerField(default=0, help_text="จำนวนรถที่ใช้คิดต้นทุน/ชม.")
+    rated_repair_total = serializers.FloatField(default=0, help_text="ค่าซ่อมที่ใช้คิดต้นทุน/ชม.")
     failure_count = serializers.IntegerField()
     mtbf = serializers.FloatField(allow_null=True)
     mttr = serializers.FloatField(allow_null=True)
     downtime_hours = serializers.FloatField(help_text="ชั่วโมงหยุดซ่อมรวม (ใบซ่อมที่ปิดงานแล้ว)")
+
+
+class MonthlyAvgSerializer(serializers.Serializer):
+    repair = serializers.FloatField(allow_null=True)
+    oil = serializers.FloatField(allow_null=True)
+    work = serializers.FloatField(allow_null=True)
 
 
 class CompareSerializer(serializers.Serializer):
@@ -167,6 +188,9 @@ class CompareSerializer(serializers.Serializer):
     has_data = serializers.BooleanField()
     repair_total = serializers.FloatField()
     totals = CarTotalsSerializer(allow_null=True)
+    monthly_avg = MonthlyAvgSerializer(
+        help_text="ค่าเฉลี่ยต่อเดือนของปีก่อน ตามตัวกรองของกราฟรายเดือน (รวมรถที่เลือก) ไว้วาดเส้นเทียบ"
+    )
 
 
 class CarTableSerializer(serializers.Serializer):
@@ -373,6 +397,13 @@ class TopPartSerializer(serializers.Serializer):
     jobs = serializers.IntegerField()
 
 
+class PartsByTypeSerializer(serializers.Serializer):
+    name = serializers.CharField(help_text="ประเภทการซ่อมของใบจ่าย (ไม่รู้ = ไม่ระบุ)")
+    amount = serializers.FloatField(help_text="มูลค่าอะไหล่ของประเภทนี้")
+    jobs = serializers.IntegerField(help_text="จำนวนการซ่อมที่ใช้อะไหล่")
+    top = TopPartSerializer(many=True)
+
+
 WATCH_REASONS = [
     "stale",
     "cost",
@@ -447,6 +478,7 @@ class PartsSerializer(serializers.Serializer):
     amount = serializers.FloatField()
     amount_per_job = serializers.FloatField(allow_null=True)
     top = TopPartSerializer(many=True)
+    by_type = PartsByTypeSerializer(many=True, help_text="อะไหล่ที่ใช้มากที่สุด แยกตามประเภทการซ่อม")
 
 
 class InsightTargetSerializer(serializers.Serializer):
@@ -483,6 +515,10 @@ class InsightItemSerializer(serializers.Serializer):
     cars = InsightCarSerializer(many=True)
     points = serializers.ListField(child=serializers.CharField())
     hint = serializers.CharField(allow_blank=True)
+    measure = serializers.CharField(allow_blank=True, help_text="วัดผลด้วยอะไร (ว่าง = ไม่ต้องติดตาม)")
+    stat = serializers.CharField(
+        allow_blank=True, help_text="ตัวเลขหัวใจของเรื่อง เช่น 2.2× หรือ +25% (ว่าง = ไม่มี)"
+    )
     chart = serializers.ChoiceField(
         choices=["repair_by_month", "reliability"],
         allow_null=True,
@@ -500,7 +536,15 @@ class OverviewFactSerializer(serializers.Serializer):
     tone = serializers.ChoiceField(choices=["bad", "good"], allow_null=True)
 
 
+class InsightHeadlineSerializer(serializers.Serializer):
+    """ประโยคเดียวที่บอกประเด็นใหญ่ + ทำไมสำคัญ (บนสุดของสรุป)"""
+
+    title = serializers.CharField()
+    why = serializers.CharField(allow_blank=True)
+
+
 class InsightsSerializer(serializers.Serializer):
+    headline = InsightHeadlineSerializer(allow_null=True)
     overview = OverviewFactSerializer(many=True)
     items = InsightItemSerializer(many=True)
 
@@ -589,6 +633,12 @@ class BrandOptionSerializer(serializers.Serializer):
     count = serializers.IntegerField(help_text="จำนวนคันในตารางรถ")
 
 
+class ModelOptionSerializer(serializers.Serializer):
+    key = serializers.CharField(help_text="รุ่นที่ตัดช่องว่าง/ขีดออก ใช้เป็นค่าตัวกรอง model")
+    label = serializers.CharField()
+    count = serializers.IntegerField(help_text="จำนวนคันในตารางรถ")
+
+
 class FleetCarSerializer(serializers.Serializer):
     car_id = serializers.IntegerField()
     branch_company_id = serializers.CharField()
@@ -638,6 +688,19 @@ class PartPriceSerializer(serializers.Serializer):
     prices = serializers.ListField(child=serializers.FloatField())
 
 
+class PartPriceHistorySerializer(serializers.Serializer):
+    stkcod = serializers.CharField()
+    first_date = serializers.DateField(help_text="วันที่จ่ายครั้งแรก (ย้อนถึงต้นปีก่อน)")
+    first_price = serializers.FloatField(help_text="ราคาเดิม/หน่วย")
+    last_date = serializers.DateField()
+    last_price = serializers.FloatField(help_text="ราคาล่าสุด/หน่วย")
+    change = serializers.FloatField(help_text="%")
+    times = serializers.IntegerField(help_text="จำนวนวันที่จ่าย")
+    steady = serializers.BooleanField(
+        help_text="False = ราคาแกว่งเกิน 2 เท่า (ราคาตามงาน/คนละยี่ห้อ) % ไม่ใช่แนวโน้ม"
+    )
+
+
 class PartPricesSerializer(serializers.Serializer):
     compared = serializers.IntegerField()
     up_count = serializers.IntegerField()
@@ -646,6 +709,9 @@ class PartPricesSerializer(serializers.Serializer):
     min_change = serializers.FloatField()
     up = PartPriceSerializer(many=True)
     down = PartPriceSerializer(many=True)
+    history = PartPriceHistorySerializer(
+        many=True, help_text="ราคาเดิม/ล่าสุดของอะไหล่ที่ใช้มากที่สุด"
+    )
 
 
 class ForecastSeriesSerializer(serializers.Serializer):
@@ -672,6 +738,7 @@ class DashboardSerializer(serializers.Serializer):
     filters = DashboardFiltersSerializer()
     car_types = CarTypeSerializer(many=True)
     brands = BrandOptionSerializer(many=True)
+    models = ModelOptionSerializer(many=True, help_text="รุ่นของยี่ห้อที่เลือก (ไม่เลือก = ทุกยี่ห้อ)")
     selected_car = CarRowSerializer(allow_null=True)
     car_table = CarTableSerializer()
     charts = ChartsSerializer()
@@ -801,3 +868,525 @@ class CarHistorySerializer(serializers.Serializer):
 class SyncResultSerializer(serializers.Serializer):
     status = serializers.CharField()
     result = serializers.DictField()
+
+
+# ---------------------------------------------------------------- mills (โรงโม่)
+
+
+class MillsQuerySerializer(serializers.Serializer):
+    company = serializers.CharField(help_text='รหัสบริษัท (BaseBranchCompany.code) หรือ "ALL"')
+    year = serializers.IntegerField(required=False, min_value=2000, max_value=2100)
+    month_from = serializers.IntegerField(
+        required=False, allow_null=True, default=None, min_value=1, max_value=12
+    )
+    month_to = serializers.IntegerField(
+        required=False, allow_null=True, default=None, min_value=1, max_value=12
+    )
+
+
+class MillSerializer(serializers.Serializer):
+    site_id = serializers.CharField()
+    name = serializers.CharField()
+    company_code = serializers.CharField(allow_blank=True, help_text="บริษัทใน webweight")
+    branch_company_id = serializers.CharField(allow_null=True)
+    branch_company_name = serializers.CharField(allow_blank=True)
+    mapped = serializers.BooleanField(help_text="จับคู่รถแล้ว จึงรู้ค่าซ่อม")
+    car_id = serializers.IntegerField(allow_null=True)
+    car_code = serializers.CharField(allow_blank=True)
+    car_name = serializers.CharField(allow_blank=True)
+    shared_with = serializers.ListField(child=serializers.CharField())
+    days = serializers.IntegerField()
+    scale_days = serializers.IntegerField()
+    scale_coverage = serializers.FloatField(allow_null=True)
+    scale_ok = serializers.BooleanField()
+    tons = serializers.FloatField()
+    goal = serializers.FloatField()
+    goal_attainment = serializers.FloatField(allow_null=True)
+    goal_scale_days = serializers.FloatField(help_text="เป้ารวมของวันที่มีตาชั่ง (ตัน)")
+    run_days = serializers.IntegerField(help_text="วันที่มีเวลาเดินเครื่อง")
+    actual_hours = serializers.FloatField(help_text="เวลาทำงานจริง")
+    stone_hours = serializers.FloatField(help_text="เวลาโม่หินจริง = actual - loss")
+    availability = serializers.FloatField(allow_null=True, help_text="%A แบบ webweight (0-1)")
+    performance = serializers.FloatField(allow_null=True, help_text="%P แบบ webweight (0-1)")
+    oee = serializers.FloatField(allow_null=True, help_text="A x P (0-1)")
+    run_hours = serializers.FloatField()
+    plan_hours = serializers.FloatField()
+    utilization = serializers.FloatField(allow_null=True)
+    tons_per_hour = serializers.FloatField(allow_null=True)
+    target = serializers.FloatField(allow_null=True, help_text="กำลังการผลิต ตัน/ชม.")
+    loss_hours = serializers.FloatField()
+    uncontrol_hours = serializers.FloatField()
+    repair = serializers.FloatField()
+    baht_per_ton = serializers.FloatField(allow_null=True)
+
+
+class MillMonthSerializer(serializers.Serializer):
+    month = serializers.IntegerField()
+    tons = serializers.FloatField(allow_null=True)
+    repair = serializers.FloatField()
+    baht_per_ton = serializers.FloatField(allow_null=True)
+    goal_attainment = serializers.FloatField(allow_null=True)
+    availability = serializers.FloatField(allow_null=True)
+    performance = serializers.FloatField(allow_null=True)
+    oee = serializers.FloatField(allow_null=True)
+    days = serializers.IntegerField()
+    scale_coverage = serializers.FloatField(allow_null=True)
+
+
+class MillMonthlySerializer(serializers.Serializer):
+    site_id = serializers.CharField()
+    points = MillMonthSerializer(many=True)
+
+
+class MillsTotalsSerializer(serializers.Serializer):
+    mills = serializers.IntegerField()
+    unmapped_mills = serializers.IntegerField()
+    tons = serializers.FloatField()
+    repair = serializers.FloatField()
+    baht_per_ton = serializers.FloatField(allow_null=True)
+    loss_hours = serializers.FloatField()
+    scale_ok_mills = serializers.IntegerField()
+    availability = serializers.FloatField(allow_null=True)
+    performance = serializers.FloatField(allow_null=True)
+    oee = serializers.FloatField(allow_null=True)
+    goal_attainment = serializers.FloatField(allow_null=True)
+
+
+class MillLossSiteSerializer(serializers.Serializer):
+    site_id = serializers.CharField()
+    hours = serializers.ListField(child=serializers.FloatField())
+
+
+class MillLossCauseSerializer(serializers.Serializer):
+    group = serializers.CharField()
+    cause = serializers.CharField()
+    hours = serializers.FloatField()
+    count = serializers.IntegerField()
+    lost_tons = serializers.FloatField()
+    sites = serializers.ListField(child=serializers.CharField())
+
+
+class MillLossesSerializer(serializers.Serializer):
+    groups = serializers.ListField(child=serializers.CharField())
+    by_site = MillLossSiteSerializer(many=True)
+    causes = MillLossCauseSerializer(many=True)
+    total_lost_tons = serializers.FloatField()
+    cause_count = serializers.IntegerField(help_text="จำนวนสาเหตุทั้งหมด (causes เก็บแค่อันดับต้น)")
+
+
+class MillMachineSerializer(serializers.Serializer):
+    site_id = serializers.CharField()
+    site_name = serializers.CharField()
+    car_id = serializers.IntegerField()
+    branch_company_id = serializers.CharField()
+    car_code = serializers.CharField()
+    car_name = serializers.CharField()
+    machine_types = serializers.ListField(child=serializers.CharField())
+    loss_hours = serializers.FloatField()
+    loss_count = serializers.IntegerField()
+    meter_hours = serializers.FloatField(allow_null=True)
+    repair = serializers.FloatField()
+    mill_run_hours = serializers.FloatField()
+    repair_per_run_hour = serializers.FloatField(allow_null=True)
+    shared_with = serializers.ListField(child=serializers.CharField())
+
+
+class MillDaySerializer(serializers.Serializer):
+    date = serializers.DateField()
+    run_hours = serializers.FloatField()
+    plan_hours = serializers.FloatField()
+    loss_hours = serializers.FloatField()
+    machine_loss_hours = serializers.FloatField()
+
+
+class MillTicketSerializer(serializers.Serializer):
+    ref_no = serializers.CharField()
+    ma_type = serializers.CharField()
+    car_code = serializers.CharField()
+    car_name = serializers.CharField()
+    reported = serializers.DateField()
+    finished = serializers.DateField(allow_null=True)
+    reason = serializers.CharField()
+    produced_on_report_day = serializers.BooleanField()
+    full_run_days_while_open = serializers.IntegerField()
+
+
+class MillTimelineSerializer(serializers.Serializer):
+    site_id = serializers.CharField()
+    days = MillDaySerializer(many=True)
+    tickets = MillTicketSerializer(many=True)
+    missing_ticket_days = serializers.ListField(child=serializers.DateField())
+
+
+class MillUnmappedSiteSerializer(serializers.Serializer):
+    site_id = serializers.CharField()
+    name = serializers.CharField()
+    company_code = serializers.CharField()
+    days = serializers.IntegerField()
+
+
+class MillUnmappedMachineSerializer(serializers.Serializer):
+    site_id = serializers.CharField()
+    site_name = serializers.CharField()
+    machine_type = serializers.CharField()
+    loss_hours = serializers.FloatField()
+
+
+class MillAbnormalDaySerializer(serializers.Serializer):
+    site_id = serializers.CharField()
+    site_name = serializers.CharField()
+    date = serializers.DateField()
+    plan_hours = serializers.FloatField()
+    run_hours = serializers.FloatField()
+    loss_hours = serializers.FloatField()
+
+
+class MillDuplicateTypeSerializer(serializers.Serializer):
+    site_id = serializers.CharField()
+    site_name = serializers.CharField()
+    types = serializers.ListField(child=serializers.CharField())
+
+
+class MillQualitySerializer(serializers.Serializer):
+    unmapped_sites = MillUnmappedSiteSerializer(many=True)
+    unmapped_machines = MillUnmappedMachineSerializer(many=True)
+    abnormal_hours = MillAbnormalDaySerializer(many=True)
+    max_day_hours = serializers.IntegerField()
+    duplicate_machine_types = MillDuplicateTypeSerializer(many=True)
+
+
+class MillWearMillSerializer(serializers.Serializer):
+    site_id = serializers.CharField()
+    name = serializers.CharField()
+    tons = serializers.FloatField()
+    scale_ok = serializers.BooleanField()
+    amounts = serializers.ListField(child=serializers.FloatField())
+    wear_total = serializers.FloatField()
+    wear_per_ton = serializers.FloatField(allow_null=True)
+    per_ton = serializers.ListField(child=serializers.FloatField(allow_null=True))
+
+
+class MillWearMonthSerializer(serializers.Serializer):
+    month = serializers.IntegerField()
+    amounts = serializers.ListField(child=serializers.FloatField())
+
+
+class MillWearPartSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    group = serializers.CharField()
+    amount = serializers.FloatField()
+    qty = serializers.FloatField()
+    unit = serializers.CharField()
+    count = serializers.IntegerField()
+
+
+class MillWearPartsSerializer(serializers.Serializer):
+    groups = serializers.ListField(child=serializers.CharField())
+    wear_groups = serializers.ListField(child=serializers.CharField())
+    total = serializers.FloatField()
+    wear_total = serializers.FloatField()
+    amounts = serializers.ListField(child=serializers.FloatField())
+    by_month = MillWearMonthSerializer(many=True)
+    mills = MillWearMillSerializer(many=True)
+    top_parts = MillWearPartSerializer(many=True)
+
+
+class MillTicketTypeSerializer(serializers.Serializer):
+    code = serializers.CharField(allow_blank=True)
+    label = serializers.CharField()
+    count = serializers.IntegerField()
+
+
+class MillTicketMonthSerializer(serializers.Serializer):
+    month = serializers.IntegerField()
+    counts = serializers.ListField(child=serializers.IntegerField())
+
+
+class MillTicketCompanySerializer(serializers.Serializer):
+    branch_company_id = serializers.CharField()
+    name = serializers.CharField(allow_blank=True)
+    counts = serializers.ListField(child=serializers.IntegerField())
+    pm_ratio = serializers.FloatField(allow_null=True)
+
+
+class MillPmLikeSerializer(serializers.Serializer):
+    ref_no = serializers.CharField(allow_blank=True)
+    ma_type = serializers.CharField(allow_blank=True)
+    car_code = serializers.CharField(allow_blank=True)
+    reported = serializers.DateField()
+    reason = serializers.CharField(allow_blank=True)
+
+
+class MillTicketTypesSerializer(serializers.Serializer):
+    types = MillTicketTypeSerializer(many=True)
+    total = serializers.IntegerField()
+    pm_ratio = serializers.FloatField(allow_null=True)
+    by_month = MillTicketMonthSerializer(many=True)
+    by_company = MillTicketCompanySerializer(many=True)
+    pm_like_count = serializers.IntegerField()
+    pm_like = MillPmLikeSerializer(many=True)
+
+
+class MillPartCountSerializer(serializers.Serializer):
+    part = serializers.CharField()
+    count = serializers.IntegerField()
+
+
+class MillRepeatPairSerializer(serializers.Serializer):
+    part = serializers.CharField()
+    prev_ref = serializers.CharField(allow_blank=True)
+    prev_reason = serializers.CharField(allow_blank=True)
+    prev_reported = serializers.DateField()
+    prev_finished = serializers.DateField(allow_null=True)
+    ref_no = serializers.CharField(allow_blank=True)
+    reason = serializers.CharField(allow_blank=True)
+    reported = serializers.DateField()
+    gap_days = serializers.IntegerField()
+
+
+class MillRepeatCarSerializer(serializers.Serializer):
+    branch_company_id = serializers.CharField()
+    branch_company_name = serializers.CharField(allow_blank=True)
+    car_id = serializers.IntegerField()
+    car_code = serializers.CharField(allow_blank=True)
+    car_name = serializers.CharField(allow_blank=True)
+    mill_level = serializers.BooleanField()
+    tickets = serializers.IntegerField()
+    repeats = serializers.IntegerField()
+    parts = MillPartCountSerializer(many=True)
+    pairs = MillRepeatPairSerializer(many=True)
+
+
+class MillRepeatRepairsSerializer(serializers.Serializer):
+    repeat_days = serializers.IntegerField()
+    tickets = serializers.IntegerField()
+    repeats = serializers.IntegerField()
+    cars_with_repeats = serializers.IntegerField()
+    by_part = MillPartCountSerializer(many=True)
+    cars = MillRepeatCarSerializer(many=True)
+
+
+class MillBottleneckMachineSerializer(serializers.Serializer):
+    machine_type = serializers.CharField()
+    car_code = serializers.CharField(allow_blank=True)
+    hours = serializers.FloatField()
+    events = serializers.IntegerField()
+    days = serializers.IntegerField()
+    mttr = serializers.FloatField(allow_null=True)
+    mtbf = serializers.FloatField(allow_null=True)
+    lost_tons = serializers.FloatField()
+    share = serializers.FloatField()
+    top_cause = serializers.CharField()
+    top_cause_hours = serializers.FloatField()
+
+
+class MillBottleneckSerializer(serializers.Serializer):
+    site_id = serializers.CharField()
+    name = serializers.CharField()
+    run_hours = serializers.FloatField()
+    machine_loss_hours = serializers.FloatField()
+    lost_tons = serializers.FloatField()
+    machines = MillBottleneckMachineSerializer(many=True)
+
+
+class MillStopGroupSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    label = serializers.CharField()
+
+
+class MillStopSiteSerializer(serializers.Serializer):
+    site_id = serializers.CharField()
+    name = serializers.CharField()
+    plan_hours = serializers.FloatField()
+    hours = serializers.ListField(child=serializers.FloatField())
+
+
+class MillStopMonthSerializer(serializers.Serializer):
+    month = serializers.IntegerField()
+    hours = serializers.ListField(child=serializers.FloatField())
+
+
+class MillStopTypeSerializer(serializers.Serializer):
+    label = serializers.CharField()
+    group = serializers.CharField()
+    hours = serializers.FloatField()
+
+
+class MillStopsSerializer(serializers.Serializer):
+    groups = MillStopGroupSerializer(many=True)
+    hours = serializers.ListField(child=serializers.FloatField())
+    lost_tons = serializers.ListField(child=serializers.FloatField())
+    plan_hours = serializers.FloatField()
+    pm_hours = serializers.FloatField()
+    breakdown_hours = serializers.FloatField()
+    by_site = MillStopSiteSerializer(many=True)
+    by_month = MillStopMonthSerializer(many=True)
+    types = MillStopTypeSerializer(many=True)
+
+
+class MillFreshSiteSerializer(serializers.Serializer):
+    site_id = serializers.CharField()
+    name = serializers.CharField()
+    company = serializers.CharField(allow_blank=True)
+    mapped = serializers.BooleanField()
+    last_date = serializers.DateField()
+    days_behind = serializers.IntegerField()
+    stale = serializers.BooleanField()
+
+
+class MillFreshnessSerializer(serializers.Serializer):
+    today = serializers.DateField()
+    stale_days = serializers.IntegerField()
+    synced_at = serializers.DateTimeField(allow_null=True, help_text="sync webweight ล่าสุด")
+    latest_date = serializers.DateField(allow_null=True)
+    sites = MillFreshSiteSerializer(many=True)
+
+
+class MillWaterfallRowSerializer(serializers.Serializer):
+    actual_hours = serializers.FloatField()
+    uncontrol_hours = serializers.FloatField()
+    stop_hours = serializers.ListField(child=serializers.FloatField(), help_text="ตามลำดับ groups")
+    stone_hours = serializers.FloatField()
+    performance = serializers.FloatField(allow_null=True)
+    speed_loss_hours = serializers.FloatField(allow_null=True, help_text="ติดลบ = เร็วกว่าเป้า")
+    effective_hours = serializers.FloatField(allow_null=True)
+
+
+class MillWaterfallSiteSerializer(MillWaterfallRowSerializer):
+    site_id = serializers.CharField()
+    name = serializers.CharField()
+
+
+class MillWaterfallSerializer(serializers.Serializer):
+    groups = MillStopGroupSerializer(many=True)
+    total = MillWaterfallRowSerializer()
+    sites = MillWaterfallSiteSerializer(many=True)
+
+
+class MillDailyPointSerializer(serializers.Serializer):
+    date = serializers.DateField()
+    tons = serializers.FloatField(allow_null=True)
+    goal = serializers.FloatField()
+
+
+class MillDailySerializer(serializers.Serializer):
+    site_id = serializers.CharField()
+    name = serializers.CharField()
+    points = MillDailyPointSerializer(many=True)
+
+
+class MillWeekCellSerializer(serializers.Serializer):
+    days = serializers.IntegerField()
+    oee = serializers.FloatField(allow_null=True)
+    availability = serializers.FloatField(allow_null=True)
+    goal_attainment = serializers.FloatField(allow_null=True)
+
+
+class MillWeekSiteSerializer(serializers.Serializer):
+    site_id = serializers.CharField()
+    name = serializers.CharField()
+    cells = MillWeekCellSerializer(many=True, help_text="ตามลำดับ weeks")
+
+
+class MillWeeklySerializer(serializers.Serializer):
+    weeks = serializers.ListField(child=serializers.DateField(), help_text="วันจันทร์ของแต่ละสัปดาห์")
+    sites = MillWeekSiteSerializer(many=True)
+
+
+class MillReliabilityPointSerializer(serializers.Serializer):
+    month = serializers.IntegerField()
+    events = serializers.IntegerField()
+    hours = serializers.FloatField()
+    run_hours = serializers.FloatField()
+    mttr = serializers.FloatField(allow_null=True)
+    mtbf = serializers.FloatField(allow_null=True)
+
+
+class MillReliabilityKindSerializer(serializers.Serializer):
+    kind = serializers.CharField()
+    hours = serializers.FloatField()
+    points = MillReliabilityPointSerializer(many=True)
+
+
+class MillReliabilitySiteSerializer(serializers.Serializer):
+    site_id = serializers.CharField()
+    name = serializers.CharField()
+    kinds = MillReliabilityKindSerializer(many=True)
+
+
+class MillReliabilityTrendSerializer(serializers.Serializer):
+    months = serializers.ListField(child=serializers.IntegerField())
+    all = MillReliabilityKindSerializer(many=True)
+    sites = MillReliabilitySiteSerializer(many=True)
+
+
+class MillWearEventSerializer(serializers.Serializer):
+    date = serializers.DateField()
+    amount = serializers.FloatField()
+
+
+class MillWearIntervalSerializer(serializers.Serializer):
+    start = serializers.DateField()
+    end = serializers.DateField()
+    days = serializers.IntegerField()
+    run_days = serializers.IntegerField()
+    tons = serializers.FloatField()
+    scale_ok = serializers.BooleanField()
+
+
+class MillWearGroupCycleSerializer(serializers.Serializer):
+    group = serializers.CharField()
+    events = MillWearEventSerializer(many=True)
+    intervals = MillWearIntervalSerializer(many=True)
+    typical_tons = serializers.FloatField(allow_null=True, help_text="ค่ากลางตันต่อรอบ")
+    last_date = serializers.DateField()
+    data_until = serializers.DateField(help_text="วันที่คีย์ข้อมูลผลิตล่าสุด (วัดตันได้ถึงวันนี้)")
+    events_after_data = serializers.IntegerField(help_text="การเปลี่ยนหลัง data_until ยังวัดตันไม่ได้")
+    tons_since_last = serializers.FloatField()
+    since_scale_ok = serializers.BooleanField()
+    due_ratio = serializers.FloatField(allow_null=True)
+    due = serializers.BooleanField()
+    top_parts = serializers.ListField(child=serializers.CharField())
+
+
+class MillWearSiteCycleSerializer(serializers.Serializer):
+    site_id = serializers.CharField()
+    name = serializers.CharField()
+    groups = MillWearGroupCycleSerializer(many=True)
+
+
+class MillWearIntervalsSerializer(serializers.Serializer):
+    merge_days = serializers.IntegerField()
+    min_amount = serializers.FloatField()
+    due_ratio = serializers.FloatField()
+    min_intervals = serializers.IntegerField()
+    sites = MillWearSiteCycleSerializer(many=True)
+
+
+class MillsSerializer(serializers.Serializer):
+    year = serializers.IntegerField()
+    month_from = serializers.IntegerField()
+    month_to = serializers.IntegerField()
+    years = serializers.ListField(child=serializers.IntegerField())
+    company = serializers.CharField()
+    min_scale_coverage = serializers.FloatField()
+    min_month_days = serializers.IntegerField()
+    months = serializers.ListField(child=serializers.CharField())
+    totals = MillsTotalsSerializer()
+    mills = MillSerializer(many=True)
+    monthly = MillMonthlySerializer(many=True)
+    losses = MillLossesSerializer()
+    machines = MillMachineSerializer(many=True)
+    timeline = MillTimelineSerializer(many=True)
+    quality = MillQualitySerializer()
+    freshness = MillFreshnessSerializer()
+    wear_parts = MillWearPartsSerializer()
+    ticket_types = MillTicketTypesSerializer()
+    repeat_repairs = MillRepeatRepairsSerializer()
+    bottlenecks = MillBottleneckSerializer(many=True)
+    stops = MillStopsSerializer()
+    waterfall = MillWaterfallSerializer()
+    weekly = MillWeeklySerializer()
+    reliability_trend = MillReliabilityTrendSerializer()
+    wear_intervals = MillWearIntervalsSerializer()
+    daily = MillDailySerializer(many=True)

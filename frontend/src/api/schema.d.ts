@@ -248,6 +248,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mills/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description หน้าโรงโม่: ยอดผลิต (webweight) + ค่าซ่อม ของโรงโม่ที่จับคู่บริษัท + รถแล้ว */
+        get: operations["mills_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sync/": {
         parameters: {
             query?: never;
@@ -290,6 +307,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["sync_summary_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync/webweight/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["sync_webweight_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -469,10 +502,20 @@ export interface components {
             car_model: string | null;
             /** @description อายุ (ปี) ณ ปีที่เลือก */
             age: number | null;
+            /**
+             * Format: double
+             * @description เลขไมล์ล่าสุดจากบันทึกการใช้รถ (ไม่ขึ้นกับช่วงที่เลือก)
+             */
+            last_mile: number | null;
+            /** Format: date */
+            last_mile_date: string | null;
             car_type_id: number | null;
             car_type_name: string | null;
-            /** Format: double */
-            percent_ma: number;
+            /**
+             * Format: double
+             * @description null = ไม่มีชั่วโมงที่โรงโม่วางแผนให้เทียบ
+             */
+            percent_ma: number | null;
             /** Format: double */
             avg_work_per_day: number;
             /** Format: double */
@@ -536,6 +579,22 @@ export interface components {
             repair_total: number;
             /** Format: double */
             repair_cost_per_hr: number;
+            /**
+             * @description ต้นทุน/ชม. และอัตราน้ำมัน คิดเฉพาะรถที่มีชั่วโมง (เครื่องจักรโรงโม่)
+             * @default false
+             */
+            hours_only: boolean;
+            /**
+             * @description จำนวนรถที่ใช้คิดต้นทุน/ชม.
+             * @default 0
+             */
+            rated_cars: number;
+            /**
+             * Format: double
+             * @description ค่าซ่อมที่ใช้คิดต้นทุน/ชม.
+             * @default 0
+             */
+            rated_repair_total: number;
             failure_count: number;
             /** Format: double */
             mtbf: number | null;
@@ -598,11 +657,15 @@ export interface components {
             /** Format: double */
             repair_total: number;
             totals: components["schemas"]["CarTotals"] | null;
+            /** @description ค่าเฉลี่ยต่อเดือนของปีก่อน ตามตัวกรองของกราฟรายเดือน (รวมรถที่เลือก) ไว้วาดเส้นเทียบ */
+            monthly_avg: components["schemas"]["MonthlyAvg"];
         };
         Dashboard: {
             filters: components["schemas"]["DashboardFilters"];
             car_types: components["schemas"]["CarType"][];
             brands: components["schemas"]["BrandOption"][];
+            /** @description รุ่นของยี่ห้อที่เลือก (ไม่เลือก = ทุกยี่ห้อ) */
+            models: components["schemas"]["ModelOption"][];
             selected_car: components["schemas"]["CarRow"] | null;
             car_table: components["schemas"]["CarTable"];
             charts: components["schemas"]["Charts"];
@@ -649,6 +712,8 @@ export interface components {
             car_type: number | null;
             /** @description key ของยี่ห้อที่เลือก (BrandOption.key) */
             brand: string | null;
+            /** @description key ของรุ่นที่เลือก (ModelOption.key) */
+            model: string | null;
             car_id: number | null;
             branch_company_id: string | null;
         };
@@ -748,6 +813,11 @@ export interface components {
             value_label: string;
             baseline_label: string;
         };
+        /** @description ประโยคเดียวที่บอกประเด็นใหญ่ + ทำไมสำคัญ (บนสุดของสรุป) */
+        InsightHeadline: {
+            title: string;
+            why: string;
+        };
         InsightItem: {
             severity: components["schemas"]["SeverityEnum"];
             kind: components["schemas"]["KindEnum"];
@@ -759,6 +829,10 @@ export interface components {
             cars: components["schemas"]["InsightCar"][];
             points: string[];
             hint: string;
+            /** @description วัดผลด้วยอะไร (ว่าง = ไม่ต้องติดตาม) */
+            measure: string;
+            /** @description ตัวเลขหัวใจของเรื่อง เช่น 2.2× หรือ +25% (ว่าง = ไม่มี) */
+            stat: string;
             /**
              * @description กราฟที่เกี่ยวข้อง: กด hint แล้วเลื่อนไปที่กราฟนั้น
              *
@@ -772,6 +846,7 @@ export interface components {
             branch_company_id: string;
         };
         Insights: {
+            headline: components["schemas"]["InsightHeadline"] | null;
             overview: components["schemas"]["OverviewFact"][];
             items: components["schemas"]["InsightItem"][];
         };
@@ -824,6 +899,632 @@ export interface components {
             companies: components["schemas"]["Company"][];
             visible_tabs: string[];
             default_company: string | null;
+        };
+        Mill: {
+            site_id: string;
+            name: string;
+            /** @description บริษัทใน webweight */
+            company_code: string;
+            branch_company_id: string | null;
+            branch_company_name: string;
+            /** @description จับคู่รถแล้ว จึงรู้ค่าซ่อม */
+            mapped: boolean;
+            car_id: number | null;
+            car_code: string;
+            car_name: string;
+            shared_with: string[];
+            days: number;
+            scale_days: number;
+            /** Format: double */
+            scale_coverage: number | null;
+            scale_ok: boolean;
+            /** Format: double */
+            tons: number;
+            /** Format: double */
+            goal: number;
+            /** Format: double */
+            goal_attainment: number | null;
+            /**
+             * Format: double
+             * @description เป้ารวมของวันที่มีตาชั่ง (ตัน)
+             */
+            goal_scale_days: number;
+            /** @description วันที่มีเวลาเดินเครื่อง */
+            run_days: number;
+            /**
+             * Format: double
+             * @description เวลาทำงานจริง
+             */
+            actual_hours: number;
+            /**
+             * Format: double
+             * @description เวลาโม่หินจริง = actual - loss
+             */
+            stone_hours: number;
+            /**
+             * Format: double
+             * @description %A แบบ webweight (0-1)
+             */
+            availability: number | null;
+            /**
+             * Format: double
+             * @description %P แบบ webweight (0-1)
+             */
+            performance: number | null;
+            /**
+             * Format: double
+             * @description A x P (0-1)
+             */
+            oee: number | null;
+            /** Format: double */
+            run_hours: number;
+            /** Format: double */
+            plan_hours: number;
+            /** Format: double */
+            utilization: number | null;
+            /** Format: double */
+            tons_per_hour: number | null;
+            /**
+             * Format: double
+             * @description กำลังการผลิต ตัน/ชม.
+             */
+            target: number | null;
+            /** Format: double */
+            loss_hours: number;
+            /** Format: double */
+            uncontrol_hours: number;
+            /** Format: double */
+            repair: number;
+            /** Format: double */
+            baht_per_ton: number | null;
+        };
+        MillAbnormalDay: {
+            site_id: string;
+            site_name: string;
+            /** Format: date */
+            date: string;
+            /** Format: double */
+            plan_hours: number;
+            /** Format: double */
+            run_hours: number;
+            /** Format: double */
+            loss_hours: number;
+        };
+        MillBottleneck: {
+            site_id: string;
+            name: string;
+            /** Format: double */
+            run_hours: number;
+            /** Format: double */
+            machine_loss_hours: number;
+            /** Format: double */
+            lost_tons: number;
+            machines: components["schemas"]["MillBottleneckMachine"][];
+        };
+        MillBottleneckMachine: {
+            machine_type: string;
+            car_code: string;
+            /** Format: double */
+            hours: number;
+            events: number;
+            days: number;
+            /** Format: double */
+            mttr: number | null;
+            /** Format: double */
+            mtbf: number | null;
+            /** Format: double */
+            lost_tons: number;
+            /** Format: double */
+            share: number;
+            top_cause: string;
+            /** Format: double */
+            top_cause_hours: number;
+        };
+        MillDaily: {
+            site_id: string;
+            name: string;
+            points: components["schemas"]["MillDailyPoint"][];
+        };
+        MillDailyPoint: {
+            /** Format: date */
+            date: string;
+            /** Format: double */
+            tons: number | null;
+            /** Format: double */
+            goal: number;
+        };
+        MillDay: {
+            /** Format: date */
+            date: string;
+            /** Format: double */
+            run_hours: number;
+            /** Format: double */
+            plan_hours: number;
+            /** Format: double */
+            loss_hours: number;
+            /** Format: double */
+            machine_loss_hours: number;
+        };
+        MillDuplicateType: {
+            site_id: string;
+            site_name: string;
+            types: string[];
+        };
+        MillFreshSite: {
+            site_id: string;
+            name: string;
+            company: string;
+            mapped: boolean;
+            /** Format: date */
+            last_date: string;
+            days_behind: number;
+            stale: boolean;
+        };
+        MillFreshness: {
+            /** Format: date */
+            today: string;
+            stale_days: number;
+            /**
+             * Format: date-time
+             * @description sync webweight ล่าสุด
+             */
+            synced_at: string | null;
+            /** Format: date */
+            latest_date: string | null;
+            sites: components["schemas"]["MillFreshSite"][];
+        };
+        MillLossCause: {
+            group: string;
+            cause: string;
+            /** Format: double */
+            hours: number;
+            count: number;
+            /** Format: double */
+            lost_tons: number;
+            sites: string[];
+        };
+        MillLossSite: {
+            site_id: string;
+            hours: number[];
+        };
+        MillLosses: {
+            groups: string[];
+            by_site: components["schemas"]["MillLossSite"][];
+            causes: components["schemas"]["MillLossCause"][];
+            /** Format: double */
+            total_lost_tons: number;
+            /** @description จำนวนสาเหตุทั้งหมด (causes เก็บแค่อันดับต้น) */
+            cause_count: number;
+        };
+        MillMachine: {
+            site_id: string;
+            site_name: string;
+            car_id: number;
+            branch_company_id: string;
+            car_code: string;
+            car_name: string;
+            machine_types: string[];
+            /** Format: double */
+            loss_hours: number;
+            loss_count: number;
+            /** Format: double */
+            meter_hours: number | null;
+            /** Format: double */
+            repair: number;
+            /** Format: double */
+            mill_run_hours: number;
+            /** Format: double */
+            repair_per_run_hour: number | null;
+            shared_with: string[];
+        };
+        MillMonth: {
+            month: number;
+            /** Format: double */
+            tons: number | null;
+            /** Format: double */
+            repair: number;
+            /** Format: double */
+            baht_per_ton: number | null;
+            /** Format: double */
+            goal_attainment: number | null;
+            /** Format: double */
+            availability: number | null;
+            /** Format: double */
+            performance: number | null;
+            /** Format: double */
+            oee: number | null;
+            days: number;
+            /** Format: double */
+            scale_coverage: number | null;
+        };
+        MillMonthly: {
+            site_id: string;
+            points: components["schemas"]["MillMonth"][];
+        };
+        MillPartCount: {
+            part: string;
+            count: number;
+        };
+        MillPmLike: {
+            ref_no: string;
+            ma_type: string;
+            car_code: string;
+            /** Format: date */
+            reported: string;
+            reason: string;
+        };
+        MillQuality: {
+            unmapped_sites: components["schemas"]["MillUnmappedSite"][];
+            unmapped_machines: components["schemas"]["MillUnmappedMachine"][];
+            abnormal_hours: components["schemas"]["MillAbnormalDay"][];
+            max_day_hours: number;
+            duplicate_machine_types: components["schemas"]["MillDuplicateType"][];
+        };
+        MillReliabilityKind: {
+            kind: string;
+            /** Format: double */
+            hours: number;
+            points: components["schemas"]["MillReliabilityPoint"][];
+        };
+        MillReliabilityPoint: {
+            month: number;
+            events: number;
+            /** Format: double */
+            hours: number;
+            /** Format: double */
+            run_hours: number;
+            /** Format: double */
+            mttr: number | null;
+            /** Format: double */
+            mtbf: number | null;
+        };
+        MillReliabilitySite: {
+            site_id: string;
+            name: string;
+            kinds: components["schemas"]["MillReliabilityKind"][];
+        };
+        MillReliabilityTrend: {
+            months: number[];
+            all: components["schemas"]["MillReliabilityKind"][];
+            sites: components["schemas"]["MillReliabilitySite"][];
+        };
+        MillRepeatCar: {
+            branch_company_id: string;
+            branch_company_name: string;
+            car_id: number;
+            car_code: string;
+            car_name: string;
+            mill_level: boolean;
+            tickets: number;
+            repeats: number;
+            parts: components["schemas"]["MillPartCount"][];
+            pairs: components["schemas"]["MillRepeatPair"][];
+        };
+        MillRepeatPair: {
+            part: string;
+            prev_ref: string;
+            prev_reason: string;
+            /** Format: date */
+            prev_reported: string;
+            /** Format: date */
+            prev_finished: string | null;
+            ref_no: string;
+            reason: string;
+            /** Format: date */
+            reported: string;
+            gap_days: number;
+        };
+        MillRepeatRepairs: {
+            repeat_days: number;
+            tickets: number;
+            repeats: number;
+            cars_with_repeats: number;
+            by_part: components["schemas"]["MillPartCount"][];
+            cars: components["schemas"]["MillRepeatCar"][];
+        };
+        MillStopGroup: {
+            key: string;
+            label: string;
+        };
+        MillStopMonth: {
+            month: number;
+            hours: number[];
+        };
+        MillStopSite: {
+            site_id: string;
+            name: string;
+            /** Format: double */
+            plan_hours: number;
+            hours: number[];
+        };
+        MillStopType: {
+            label: string;
+            group: string;
+            /** Format: double */
+            hours: number;
+        };
+        MillStops: {
+            groups: components["schemas"]["MillStopGroup"][];
+            hours: number[];
+            lost_tons: number[];
+            /** Format: double */
+            plan_hours: number;
+            /** Format: double */
+            pm_hours: number;
+            /** Format: double */
+            breakdown_hours: number;
+            by_site: components["schemas"]["MillStopSite"][];
+            by_month: components["schemas"]["MillStopMonth"][];
+            types: components["schemas"]["MillStopType"][];
+        };
+        MillTicket: {
+            ref_no: string;
+            ma_type: string;
+            car_code: string;
+            car_name: string;
+            /** Format: date */
+            reported: string;
+            /** Format: date */
+            finished: string | null;
+            reason: string;
+            produced_on_report_day: boolean;
+            full_run_days_while_open: number;
+        };
+        MillTicketCompany: {
+            branch_company_id: string;
+            name: string;
+            counts: number[];
+            /** Format: double */
+            pm_ratio: number | null;
+        };
+        MillTicketMonth: {
+            month: number;
+            counts: number[];
+        };
+        MillTicketType: {
+            code: string;
+            label: string;
+            count: number;
+        };
+        MillTicketTypes: {
+            types: components["schemas"]["MillTicketType"][];
+            total: number;
+            /** Format: double */
+            pm_ratio: number | null;
+            by_month: components["schemas"]["MillTicketMonth"][];
+            by_company: components["schemas"]["MillTicketCompany"][];
+            pm_like_count: number;
+            pm_like: components["schemas"]["MillPmLike"][];
+        };
+        MillTimeline: {
+            site_id: string;
+            days: components["schemas"]["MillDay"][];
+            tickets: components["schemas"]["MillTicket"][];
+            missing_ticket_days: string[];
+        };
+        MillUnmappedMachine: {
+            site_id: string;
+            site_name: string;
+            machine_type: string;
+            /** Format: double */
+            loss_hours: number;
+        };
+        MillUnmappedSite: {
+            site_id: string;
+            name: string;
+            company_code: string;
+            days: number;
+        };
+        MillWaterfall: {
+            groups: components["schemas"]["MillStopGroup"][];
+            total: components["schemas"]["MillWaterfallRow"];
+            sites: components["schemas"]["MillWaterfallSite"][];
+        };
+        MillWaterfallRow: {
+            /** Format: double */
+            actual_hours: number;
+            /** Format: double */
+            uncontrol_hours: number;
+            /** @description ตามลำดับ groups */
+            stop_hours: number[];
+            /** Format: double */
+            stone_hours: number;
+            /** Format: double */
+            performance: number | null;
+            /**
+             * Format: double
+             * @description ติดลบ = เร็วกว่าเป้า
+             */
+            speed_loss_hours: number | null;
+            /** Format: double */
+            effective_hours: number | null;
+        };
+        MillWaterfallSite: {
+            /** Format: double */
+            actual_hours: number;
+            /** Format: double */
+            uncontrol_hours: number;
+            /** @description ตามลำดับ groups */
+            stop_hours: number[];
+            /** Format: double */
+            stone_hours: number;
+            /** Format: double */
+            performance: number | null;
+            /**
+             * Format: double
+             * @description ติดลบ = เร็วกว่าเป้า
+             */
+            speed_loss_hours: number | null;
+            /** Format: double */
+            effective_hours: number | null;
+            site_id: string;
+            name: string;
+        };
+        MillWearEvent: {
+            /** Format: date */
+            date: string;
+            /** Format: double */
+            amount: number;
+        };
+        MillWearGroupCycle: {
+            group: string;
+            events: components["schemas"]["MillWearEvent"][];
+            intervals: components["schemas"]["MillWearInterval"][];
+            /**
+             * Format: double
+             * @description ค่ากลางตันต่อรอบ
+             */
+            typical_tons: number | null;
+            /** Format: date */
+            last_date: string;
+            /**
+             * Format: date
+             * @description วันที่คีย์ข้อมูลผลิตล่าสุด (วัดตันได้ถึงวันนี้)
+             */
+            data_until: string;
+            /** @description การเปลี่ยนหลัง data_until ยังวัดตันไม่ได้ */
+            events_after_data: number;
+            /** Format: double */
+            tons_since_last: number;
+            since_scale_ok: boolean;
+            /** Format: double */
+            due_ratio: number | null;
+            due: boolean;
+            top_parts: string[];
+        };
+        MillWearInterval: {
+            /** Format: date */
+            start: string;
+            /** Format: date */
+            end: string;
+            days: number;
+            run_days: number;
+            /** Format: double */
+            tons: number;
+            scale_ok: boolean;
+        };
+        MillWearIntervals: {
+            merge_days: number;
+            /** Format: double */
+            min_amount: number;
+            /** Format: double */
+            due_ratio: number;
+            min_intervals: number;
+            sites: components["schemas"]["MillWearSiteCycle"][];
+        };
+        MillWearMill: {
+            site_id: string;
+            name: string;
+            /** Format: double */
+            tons: number;
+            scale_ok: boolean;
+            amounts: number[];
+            /** Format: double */
+            wear_total: number;
+            /** Format: double */
+            wear_per_ton: number | null;
+            per_ton: (number | null)[];
+        };
+        MillWearMonth: {
+            month: number;
+            amounts: number[];
+        };
+        MillWearPart: {
+            name: string;
+            group: string;
+            /** Format: double */
+            amount: number;
+            /** Format: double */
+            qty: number;
+            unit: string;
+            count: number;
+        };
+        MillWearParts: {
+            groups: string[];
+            wear_groups: string[];
+            /** Format: double */
+            total: number;
+            /** Format: double */
+            wear_total: number;
+            amounts: number[];
+            by_month: components["schemas"]["MillWearMonth"][];
+            mills: components["schemas"]["MillWearMill"][];
+            top_parts: components["schemas"]["MillWearPart"][];
+        };
+        MillWearSiteCycle: {
+            site_id: string;
+            name: string;
+            groups: components["schemas"]["MillWearGroupCycle"][];
+        };
+        MillWeekCell: {
+            days: number;
+            /** Format: double */
+            oee: number | null;
+            /** Format: double */
+            availability: number | null;
+            /** Format: double */
+            goal_attainment: number | null;
+        };
+        MillWeekSite: {
+            site_id: string;
+            name: string;
+            /** @description ตามลำดับ weeks */
+            cells: components["schemas"]["MillWeekCell"][];
+        };
+        MillWeekly: {
+            /** @description วันจันทร์ของแต่ละสัปดาห์ */
+            weeks: string[];
+            sites: components["schemas"]["MillWeekSite"][];
+        };
+        Mills: {
+            year: number;
+            month_from: number;
+            month_to: number;
+            years: number[];
+            company: string;
+            /** Format: double */
+            min_scale_coverage: number;
+            min_month_days: number;
+            months: string[];
+            totals: components["schemas"]["MillsTotals"];
+            mills: components["schemas"]["Mill"][];
+            monthly: components["schemas"]["MillMonthly"][];
+            losses: components["schemas"]["MillLosses"];
+            machines: components["schemas"]["MillMachine"][];
+            timeline: components["schemas"]["MillTimeline"][];
+            quality: components["schemas"]["MillQuality"];
+            freshness: components["schemas"]["MillFreshness"];
+            wear_parts: components["schemas"]["MillWearParts"];
+            ticket_types: components["schemas"]["MillTicketTypes"];
+            repeat_repairs: components["schemas"]["MillRepeatRepairs"];
+            bottlenecks: components["schemas"]["MillBottleneck"][];
+            stops: components["schemas"]["MillStops"];
+            waterfall: components["schemas"]["MillWaterfall"];
+            weekly: components["schemas"]["MillWeekly"];
+            reliability_trend: components["schemas"]["MillReliabilityTrend"];
+            wear_intervals: components["schemas"]["MillWearIntervals"];
+            daily: components["schemas"]["MillDaily"][];
+        };
+        MillsTotals: {
+            mills: number;
+            unmapped_mills: number;
+            /** Format: double */
+            tons: number;
+            /** Format: double */
+            repair: number;
+            /** Format: double */
+            baht_per_ton: number | null;
+            /** Format: double */
+            loss_hours: number;
+            scale_ok_mills: number;
+            /** Format: double */
+            availability: number | null;
+            /** Format: double */
+            performance: number | null;
+            /** Format: double */
+            oee: number | null;
+            /** Format: double */
+            goal_attainment: number | null;
         };
         /** @description รถที่เลือก เทียบกับคันอื่นรุ่นเดียวกัน / ชนิดเดียวกัน (ไม่รวมคันนี้) */
         ModelBenchmark: {
@@ -884,6 +1585,21 @@ export interface components {
             mtbf: number | null;
             /** Format: double */
             percent_ma: number | null;
+        };
+        ModelOption: {
+            /** @description รุ่นที่ตัดช่องว่าง/ขีดออก ใช้เป็นค่าตัวกรอง model */
+            key: string;
+            label: string;
+            /** @description จำนวนคันในตารางรถ */
+            count: number;
+        };
+        MonthlyAvg: {
+            /** Format: double */
+            repair: number | null;
+            /** Format: double */
+            oil: number | null;
+            /** Format: double */
+            work: number | null;
         };
         /** @enum {unknown} */
         NullEnum: null;
@@ -989,6 +1705,35 @@ export interface components {
             impact: number;
             prices: number[];
         };
+        PartPriceHistory: {
+            stkcod: string;
+            /**
+             * Format: date
+             * @description วันที่จ่ายครั้งแรก (ย้อนถึงต้นปีก่อน)
+             */
+            first_date: string;
+            /**
+             * Format: double
+             * @description ราคาเดิม/หน่วย
+             */
+            first_price: number;
+            /** Format: date */
+            last_date: string;
+            /**
+             * Format: double
+             * @description ราคาล่าสุด/หน่วย
+             */
+            last_price: number;
+            /**
+             * Format: double
+             * @description %
+             */
+            change: number;
+            /** @description จำนวนวันที่จ่าย */
+            times: number;
+            /** @description False = ราคาแกว่งเกิน 2 เท่า (ราคาตามงาน/คนละยี่ห้อ) % ไม่ใช่แนวโน้ม */
+            steady: boolean;
+        };
         PartPrices: {
             compared: number;
             up_count: number;
@@ -999,6 +1744,8 @@ export interface components {
             min_change: number;
             up: components["schemas"]["PartPrice"][];
             down: components["schemas"]["PartPrice"][];
+            /** @description ราคาเดิม/ล่าสุดของอะไหล่ที่ใช้มากที่สุด */
+            history: components["schemas"]["PartPriceHistory"][];
         };
         Parts: {
             job_count: number;
@@ -1010,6 +1757,20 @@ export interface components {
             amount: number;
             /** Format: double */
             amount_per_job: number | null;
+            top: components["schemas"]["TopPart"][];
+            /** @description อะไหล่ที่ใช้มากที่สุด แยกตามประเภทการซ่อม */
+            by_type: components["schemas"]["PartsByType"][];
+        };
+        PartsByType: {
+            /** @description ประเภทการซ่อมของใบจ่าย (ไม่รู้ = ไม่ระบุ) */
+            name: string;
+            /**
+             * Format: double
+             * @description มูลค่าอะไหล่ของประเภทนี้
+             */
+            amount: number;
+            /** @description จำนวนการซ่อมที่ใช้อะไหล่ */
+            jobs: number;
             top: components["schemas"]["TopPart"][];
         };
         PasswordResetConfirmRequest: {
@@ -1538,6 +2299,7 @@ export interface operations {
                 car_type?: number | null;
                 /** @description รหัสบริษัท (BaseBranchCompany.code) หรือ "ALL" */
                 company: string;
+                model?: string | null;
                 month_from?: number | null;
                 month_to?: number | null;
                 year?: number;
@@ -1573,6 +2335,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Me"];
+                };
+            };
+        };
+    };
+    mills_retrieve: {
+        parameters: {
+            query: {
+                /** @description รหัสบริษัท (BaseBranchCompany.code) หรือ "ALL" */
+                company: string;
+                month_from?: number | null;
+                month_to?: number | null;
+                year?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Mills"];
                 };
             };
         };
@@ -1616,6 +2403,25 @@ export interface operations {
         };
     };
     sync_summary_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncResult"];
+                };
+            };
+        };
+    };
+    sync_webweight_create: {
         parameters: {
             query?: never;
             header?: never;

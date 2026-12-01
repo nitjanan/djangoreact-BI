@@ -1,4 +1,4 @@
-import { ChevronsUpDown, LogOut, Truck, Wrench } from 'lucide-react'
+import { ChevronsUpDown, Factory, LogOut, Truck, Wrench } from 'lucide-react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router'
 
 import { useLogout } from '@/api/hooks'
@@ -31,7 +31,10 @@ import { CompanyTabs } from './CompanyTabs'
 import { useCurrentUser } from './RequireAuth'
 
 // เมนูตามแท็บที่ admin เปิดให้ผู้ใช้เห็น (BaseVisible) — เพิ่มหน้าใหม่ที่นี่
-const MENU = [{ tab: 'Maintenance', label: 'Maintenance', to: '/', icon: Wrench }]
+const MENU = [
+  { tab: 'Maintenance', label: 'Maintenance', to: '/', icon: Wrench },
+  { tab: 'Maintenance', label: 'Mills', to: '/mills', icon: Factory },
+]
 
 export function AppLayout() {
   const me = useCurrentUser()

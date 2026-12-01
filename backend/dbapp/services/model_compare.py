@@ -52,7 +52,7 @@ class _Group:
         # km_liters ถูกตัดออกจากแถวไปแล้ว คิดกลับจาก ลิตร/กม. ของคันนั้น
         self.km_liters += row["liter_per_km"] * row["km_total"]
         self.failures += row["failure_count"]
-        if row["percent_ma"] > 0:
+        if row["percent_ma"]:
             self.percent_ma.append(row["percent_ma"])
 
     def cost_per_hr(self):

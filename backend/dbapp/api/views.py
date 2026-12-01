@@ -30,7 +30,8 @@ from dbapp.services.dashboard import (
     user_companies,
     user_visible_tabs,
 )
-from dbapp.services.external_api import WebstockNotConfigured
+from dbapp.services.external_api import WebstockNotConfigured, WebweightNotConfigured
+from dbapp.services.mills import build_mills, default_year
 
 from . import serializers as s
 
@@ -176,13 +177,14 @@ class PasswordResetConfirmView(APIView):
 
 
 class CarDepartmentViewSet(viewsets.ReadOnlyModelViewSet):
-    # id 4 ไม่แสดงในตัวเลือกแผนก (เหมือนหน้าเดิม)
-    queryset = BaseCarDepartment.objects.exclude(id=4)
+    queryset = BaseCarDepartment.objects.all()
     serializer_class = s.CarDepartmentSerializer
     pagination_class = None
 
     def list(self, request, *args, **kwargs):
         response = super().list(request, *args, **kwargs)
+        # รถขนส่งร้อยเกาะ (4) อยู่หลังรถเจาะ (6) แผนกอื่นเรียงตาม id
+        response.data = sorted(response.data, key=lambda d: 6.5 if d["id"] == 4 else d["id"])
         # แท็บสุดท้าย: ข้อมูลที่ไม่มีแผนก (รถที่ยังไม่ได้ตั้งแผนก + รายการที่จับคู่กับรถไม่ได้)
         response.data = [*response.data, {"id": OTHER_CAR_DEP, "name": "อื่นๆ"}]
         return response
@@ -219,6 +221,7 @@ class DashboardView(APIView):
             car_dep=params["car_dep"],
             car_type=params["car_type"],
             brand=params["brand"] or None,
+            model=params["model"] or None,
             car_id=params["car_id"],
             branch_company_id=params["branch_company_id"],
         )
@@ -248,6 +251,27 @@ class CarHistoryView(APIView):
         return Response(s.CarHistorySerializer(data).data)
 
 
+class MillsView(APIView):
+    """หน้าโรงโม่: ยอดผลิต (webweight) + ค่าซ่อม ของโรงโม่ที่จับคู่บริษัท + รถแล้ว"""
+
+    @extend_schema(parameters=[s.MillsQuerySerializer], responses=s.MillsSerializer)
+    def get(self, request):
+        query = s.MillsQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        params = query.validated_data
+        try:
+            data = build_mills(
+                request.user,
+                params["company"],
+                params.get("year") or default_year(),
+                month_from=params["month_from"],
+                month_to=params["month_to"],
+            )
+        except CompanyAccessDenied as exc:
+            raise PermissionDenied("คุณไม่มีสิทธิ์ดูข้อมูลของบริษัทนี้") from exc
+        return Response(s.MillsSerializer(data).data)
+
+
 # ---------------------------------------------------------------- sync
 
 
@@ -261,7 +285,7 @@ class IsSuperUser(BasePermission):
 class SyncAllView(APIView):
     permission_classes = [IsSuperUser]
 
-    """ปุ่ม "อัปเดตข้อมูล": base + summary ตั้งแต่ต้นปี (เดิม: updateValueAPI)"""
+    """ปุ่ม "อัปเดต webstock": base + summary ตั้งแต่ต้นปี (เดิม: updateValueAPI)"""
 
     @extend_schema(request=None, responses=s.SyncResultSerializer)
     def post(self, request):
@@ -292,8 +316,24 @@ def _is_local_request(request):
         return False
 
 
+def _sync_webweight_recent():
+    """ข้อมูลผลิต webweight ย้อนหลัง 3 เดือน คืนข้อความต่อท้าย ("" = สำเร็จทุกช่วง)
+
+    แยกจาก webstock: webweight ล่ม/ยังไม่ได้ตั้งค่า ไม่ทำให้งาน webstock ถือว่าล้ม
+    """
+    from dbapp.services import sync_production
+
+    try:
+        result = sync_production.sync_recent_production()
+    except WebweightNotConfigured:
+        return "; webweight not configured"
+    failed = [chunk for chunk, rows in result.items() if rows is False]
+    return f"; webweight failed: {', '.join(failed)}" if failed else ""
+
+
 def update_summary_from_api(request):
     """งานอัปเดตอัตโนมัติทุกวัน (Task Scheduler/cron เรียก): base + ข้อมูลสรุปย้อนหลัง 3 เดือน
+    + ข้อมูลผลิตจาก webweight ย้อนหลัง 3 เดือน (ดึงไม่ได้แค่ต่อท้ายข้อความ ไม่เปลี่ยน status)
 
     เรียกได้ 2 แบบ (เหมือนระบบเดิมที่เปิด URL บนเครื่อง server ได้เลย):
     - จากเครื่อง server เอง: http://127.0.0.1:8003/update_summary_from_api/ ไม่ต้องใส่รหัส
@@ -311,9 +351,12 @@ def update_summary_from_api(request):
     try:
         result = sync.run_daily_sync()
     except WebstockNotConfigured:
+        result = None
+    weight_note = _sync_webweight_recent()
+    if result is None:
         # ส่งข้อความคงที่ ไม่ใช่ str(exception) กันรายละเอียดภายในหลุดออกไป (CodeQL py/stack-trace-exposure)
         return HttpResponse(
-            str(WebstockNotConfigured.default_detail),
+            str(WebstockNotConfigured.default_detail) + weight_note,
             status=503,
             content_type="text/plain; charset=utf-8",
         )
@@ -321,11 +364,32 @@ def update_summary_from_api(request):
     if not any(steps.values()):
         # ไม่ได้ข้อมูลเลยสักขั้น (webstock ล่ม/login ไม่ได้) ให้ scheduler เห็นว่าไม่สำเร็จ
         return HttpResponse(
-            f"update summary from api failed: {', '.join(steps)}",
+            f"update summary from api failed: {', '.join(steps)}{weight_note}",
             status=502,
             content_type="text/plain; charset=utf-8",
         )
-    return HttpResponse("update summary from api success")
+    return HttpResponse(f"update summary from api success{weight_note}")
+
+
+class SyncWebweightView(APIView):
+    permission_classes = [IsSuperUser]
+
+    """ปุ่ม "อัปเดต webweight": ข้อมูลผลิตทั้งหมดตั้งแต่ PRODUCTION_START_DATE
+
+    เหมือนคำสั่ง sync_webweight --full
+
+    result = {"YYYY-MM-DD..YYYY-MM-DD": จำนวนแถว หรือ False ถ้าช่วงนั้นดึงไม่ได้}
+    ยังไม่ได้ตั้ง BaseAPI "webweight" -> 503 พร้อมข้อความ
+    """
+
+    @extend_schema(request=None, responses=s.SyncResultSerializer)
+    def post(self, request):
+        from dbapp.services import sync_production
+
+        result = sync_production.sync_production(
+            sync_production.PRODUCTION_START_DATE, date.today()
+        )
+        return Response({"status": "ok", "result": result})
 
 
 class SyncBaseView(APIView):
