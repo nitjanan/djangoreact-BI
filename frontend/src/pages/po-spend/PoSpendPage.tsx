@@ -1,12 +1,8 @@
-import { Download, Loader2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import Chart from 'react-apexcharts'
 
-import { toast } from 'sonner'
-
-import { usePoSpend, useSyncAll, type PoSpend, type PoSpendMine } from '@/api/hooks'
+import { usePoSpend, type PoSpend, type PoSpendMine } from '@/api/hooks'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
 import {
   Select,
   SelectContent,
@@ -51,20 +47,6 @@ export default function PoSpendPage() {
   const me = useCurrentUser()
   const params = useDashboardParams(me)
   const { data, isLoading, error } = usePoSpend(params.company, params.year, params.monthFrom, params.monthTo)
-  const sync = useSyncAll()
-
-  // ปุ่ม "อัปเดตข้อมูล" (เฉพาะ superuser) ดึงทุกอย่างจาก webstock เหมือนหน้า Maintenance แล้วบอกผลของยอด PO
-  const runSync = () =>
-    toast.promise(sync.mutateAsync(), {
-      loading: 'กำลังดึงข้อมูลจาก webstock…',
-      success: (res) => {
-        const summary = (res.result as { summary?: Record<string, boolean> }).summary ?? {}
-        return summary.po_spend === false
-          ? 'อัปเดตข้อมูลอื่นแล้ว แต่ยอด PO ดึงไม่ได้ (webstock ยังไม่มี API ยอด PO หรือไม่ส่งข้อมูลมา)'
-          : 'อัปเดตข้อมูลแล้ว'
-      },
-      error: (err: Error) => `อัปเดตข้อมูลไม่สำเร็จ: ${err.message}`,
-    })
 
   if (!params.company) {
     return (
@@ -95,16 +77,6 @@ export default function PoSpendPage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-          {me.user.is_superuser && (
-            <Button
-              onClick={runSync}
-              disabled={sync.isPending}
-              className="bg-signal text-signal-foreground hover:bg-signal/90"
-            >
-              {sync.isPending ? <Loader2 className="animate-spin" /> : <Download />}
-              อัปเดตข้อมูล
-            </Button>
-          )}
           {data && <PeriodPicker data={data} onChange={params.selectPeriod} />}
           </div>
         </div>
