@@ -1,19 +1,22 @@
+import type { ApexOptions } from 'apexcharts'
 import { useState, type ReactNode } from 'react'
 import Chart from 'react-apexcharts'
 
 import type { CarRow, Schemas } from '@/api/client'
 import { pieRows, seriesRows, type ExportTable } from '@/lib/export-excel'
-import { num } from '@/lib/format'
+import { esc, num } from '@/lib/format'
 
 import { ChartCard } from './ChartCard'
+import { breakdownNote, repairMonthNote, type FocusNote } from './chart-notes'
+import { DecisionAside } from './DecisionAside'
 import { useChartHelp, type ChartHelp } from './chart-help'
 import { useNoun } from './export-context'
+import { ViewToggle } from './ViewToggle'
 import {
   CATEGORY_COLORS,
   COLOR,
   PALETTE,
   TEXT,
-  TEXT_MUTED,
   baht,
   baseOptions,
   carLabel,
@@ -27,18 +30,63 @@ const SIGNAL = COLOR.highlight
 const round2 = (v: number) => Math.round(v * 100) / 100
 const percent = (part: number, total: number) => (total ? (part / total) * 100 : 0)
 
-const HTML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
-/** tooltip แบบ custom ของ ApexCharts เป็น HTML string: ชื่อรถ/ยี่ห้อ/รุ่นกรอกจาก webstock ต้อง escape ก่อน */
-const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => HTML_ESCAPES[c])
+/** ค่าเฉลี่ยต่อเดือนของปีก่อน (ช่วงเดือนเดียวกัน) ไว้วาดเส้นเทียบ · value null = ปีก่อนไม่มีข้อมูล */
+export type PrevAvg = { year: number; value: number | null }
+
+const PREV_COLOR = PALETTE[2]
+
+/** เฉลี่ยเฉพาะเดือนที่มีค่า (เหมือนฝั่ง backend) */
+const monthAvg = (values: (number | null)[]) => {
+  const v = values.filter((x): x is number => x != null && x !== 0)
+  return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0
+}
+
+/** เส้นประค่าเฉลี่ยต่อเดือนของปีก่อน (แกนซ้าย) · ไม่วาดเส้นเฉลี่ยปีนี้ (ตัวเลขอยู่ในคำอธิบายกราฟ) */
+function avgLines(prev: PrevAvg | undefined, format: (v: number) => string) {
+  const lines: NonNullable<NonNullable<ApexOptions['annotations']>['yaxis']> = []
+  const label = (text: string, color: string, right: boolean) => ({
+    text,
+    position: right ? 'right' : 'left',
+    textAnchor: right ? 'end' : 'start',
+    borderWidth: 0,
+    style: { background: '#fff', color, fontSize: '11px' },
+  })
+  if (prev?.value) {
+    lines.push({
+      y: prev.value,
+      yAxisIndex: 0,
+      borderColor: PREV_COLOR,
+      strokeDashArray: 3,
+      label: label(`เฉลี่ยปี ${prev.year} ${format(prev.value)}`, PREV_COLOR, true),
+    })
+  }
+  return lines
+}
+
+/** ข้อความใต้ชื่อกราฟ: เทียบค่าเฉลี่ยต่อเดือนกับปีก่อน */
+function prevNote(current: number, prev: PrevAvg | undefined, format: (v: number) => string) {
+  if (!prev) return undefined
+  if (!prev.value) return `ไม่มีข้อมูลปี ${prev.year} ให้เทียบเส้นเฉลี่ย`
+  const diff = ((current - prev.value) / prev.value) * 100
+  return `เฉลี่ย ${format(current)}/เดือน · ปี ${prev.year} ${format(prev.value)}/เดือน (${diff >= 0 ? '+' : ''}${num(diff, 1)}%)`
+}
+
 
 /* ---------- ค่าซ่อมรายเดือน + เส้นค่าเฉลี่ย + คาดการณ์เดือนนี้/เดือนหน้า ---------- */
 
 export function RepairByMonthChart({
   chart,
   forecast,
+  actions,
+  plainTitle = false,
+  prev,
 }: {
   chart: Charts['repair_by_month']
   forecast?: Schemas['Forecast'] | null
+  actions?: ReactNode
+  prev?: PrevAvg
+  /** true = ชื่อกราฟกลางๆ ไม่ใส่ข้อสรุป/พบ-ควรทำ (หน้าที่สรุปเรื่องเดียวกันไว้แล้วด้านบน) */
+  plainTitle?: boolean
 }) {
   const CHART_HELP = useChartHelp()
   const name = 'ค่าใช้จ่ายซ่อมบำรุง'
@@ -65,16 +113,29 @@ export function RepairByMonthChart({
         { name: 'คาดการณ์', data: expected },
       ]
     : [{ name, data: chart.series }]
-  const description = forecast
+  // เดือนที่สูงผิดปกติ: แท่งนั้นสีเน้น เดือนอื่นสีเทา + ชื่อกราฟเป็นข้อสรุป
+  const note = repairMonthNote(chart)
+  const headline = plainTitle ? null : note
+  const forecastNote = forecast
     ? `แท่งลายทาง = คาดการณ์ (ค่าเฉลี่ย ${forecast.base_months} เดือนล่าสุดที่จบแล้ว) · ${forecast.current_label}และ${forecast.next_label} น่าจะอยู่ราว ${num(forecast.repair.expected, 0)} บาท/เดือน (ช่วง ${num(forecast.repair.low, 0)}–${num(forecast.repair.high, 0)}) · ${forecast.current_label}เพิ่งบันทึก ${num(forecast.repair.month_to_date, 0)} บาท เพราะเอกสารส่วนใหญ่เข้าปลายเดือน`
     : undefined
+  const description =
+    [
+      note ? 'ค่าใช้จ่ายซ่อมบำรุงรายเดือน · สีเทา = เดือนอื่น' : null,
+      prevNote(avg, prev, kilo),
+      forecastNote,
+    ]
+      .filter(Boolean)
+      .join(' · ') || undefined
 
   return (
     <ChartCard
-      title="ค่าใช้จ่ายซ่อมบำรุงรายเดือน"
+      title={headline?.title ?? 'ค่าใช้จ่ายซ่อมบำรุงรายเดือน'}
       help={CHART_HELP.repairByMonth}
+      actions={actions}
       unit="บาท"
       description={description}
+      aside={headline && <DecisionAside note={headline} />}
       empty={chart.series.length === 0}
       rows={seriesRows(labels, series)}
     >
@@ -84,7 +145,13 @@ export function RepairByMonthChart({
         series={series}
         options={baseOptions({
           chart: { stacked: Boolean(forecast) },
-          colors: [COLOR.repair, COLOR.repair],
+          colors: note
+            ? [
+                ({ dataPointIndex }: { dataPointIndex: number }) =>
+                  dataPointIndex === note.focus ? COLOR.highlight : COLOR.muted,
+                COLOR.muted,
+              ]
+            : [COLOR.repair, COLOR.repair],
           fill: forecast
             ? { type: ['solid', 'pattern'], pattern: { style: 'slantedLines', width: 6, height: 6, strokeWidth: 2 } }
             : undefined,
@@ -106,22 +173,7 @@ export function RepairByMonthChart({
             : { enabled: true, formatter: (v) => kilo(Number(v)), offsetY: -20, style: { fontSize: '11px', colors: [TEXT] } },
           yaxis: { labels: { formatter: kilo } },
           tooltip: { y: { formatter: baht } },
-          annotations: {
-            yaxis: [
-              {
-                y: avg,
-                borderColor: TEXT_MUTED,
-                strokeDashArray: 5,
-                label: {
-                  text: `เฉลี่ย ${kilo(avg)}`,
-                  position: 'left',
-                  textAnchor: 'start',
-                  borderWidth: 0,
-                  style: { background: '#fff', color: TEXT, fontSize: '11px' },
-                },
-              },
-            ],
-          },
+          annotations: { yaxis: avgLines(prev, kilo) },
         })}
       />
     </ChartCard>
@@ -130,7 +182,7 @@ export function RepairByMonthChart({
 
 /* ---------- ต้นทุนซ่อมต่อชั่วโมงทำงาน (เส้นเดียว) ---------- */
 
-export function CostPerHourChart({ chart }: { chart: Charts['repair_vs_work'] }) {
+export function CostPerHourChart({ chart, actions }: { chart: Charts['repair_vs_work']; actions?: ReactNode }) {
   const CHART_HELP = useChartHelp()
   // เดือนที่ชั่วโมงทำงาน ≤ 0 หารไม่ได้ -> เว้นช่องว่าง
   const cost = chart.labels.map((_, i) =>
@@ -147,6 +199,7 @@ export function CostPerHourChart({ chart }: { chart: Charts['repair_vs_work'] })
     <ChartCard
       title="ต้นทุนซ่อมต่อชั่วโมงทำงาน"
       help={CHART_HELP.costPerHour}
+      actions={actions}
       unit="บาท/ชั่วโมง"
       description={
         skipped.length
@@ -180,6 +233,37 @@ export function CostPerHourChart({ chart }: { chart: Charts['repair_vs_work'] })
   )
 }
 
+/** ค่าซ่อมรายเดือน: สลับได้ระหว่างยอดบาท กับบาทต่อชั่วโมงทำงาน (กราฟเดียว) */
+export function RepairTrendChart({
+  chart,
+  repairVsWork,
+  forecast,
+  prev,
+}: {
+  chart: Charts['repair_by_month']
+  repairVsWork: Charts['repair_vs_work']
+  forecast?: Schemas['Forecast'] | null
+  prev?: PrevAvg
+}) {
+  const [view, setView] = useState<'total' | 'perHour'>('total')
+  const toggle = (
+    <ViewToggle
+      label="ค่าซ่อมรายเดือนแบบ"
+      views={[
+        { key: 'total', label: 'ยอดค่าซ่อม' },
+        { key: 'perHour', label: 'บาท/ชม.' },
+      ]}
+      value={view}
+      onChange={setView}
+    />
+  )
+  return view === 'total' ? (
+    <RepairByMonthChart chart={chart} forecast={forecast} actions={toggle} prev={prev} />
+  ) : (
+    <CostPerHourChart chart={repairVsWork} actions={toggle} />
+  )
+}
+
 /* ---------- แท่งแนวนอนเรียงมากไปน้อย (แทนกราฟวงกลม) ---------- */
 
 function RankedBarCard({
@@ -187,16 +271,25 @@ function RankedBarCard({
   help,
   chart,
   actions,
+  note,
+  plainTitle = false,
 }: {
   title: string
   help: ChartHelp
   chart: Schemas['SeriesTotalChart']
   actions?: ReactNode
+  /** หมวดที่เป็นประเด็น: สีเน้น หมวดอื่นสีเทา */
+  note?: FocusNote | null
+  /** true = ชื่อกราฟกลางๆ ไม่ใส่ข้อสรุป/พบ-ควรทำ (ยังเน้นสีหมวดเดิม) */
+  plainTitle?: boolean
 }) {
   const name = 'ค่าใช้จ่ายซ่อมบำรุง'
+  const headline = plainTitle ? null : note
   return (
     <ChartCard
-      title={title}
+      title={headline?.title ?? title}
+      description={note ? `${title} · สีเทา = หมวดอื่น` : undefined}
+      aside={headline && <DecisionAside note={headline} />}
       help={help}
       actions={actions}
       unit="บาท"
@@ -209,7 +302,9 @@ function RankedBarCard({
         series={[{ name, data: chart.series }]}
         options={baseOptions({
           // แต่ละหมวดคนละสี (ชื่อหมวดอยู่บนแกนแล้ว จึงไม่ต้องมีคำอธิบายสี)
-          colors: CATEGORY_COLORS,
+          colors: note
+            ? chart.labels.map((_, i) => (i === note.focus ? COLOR.highlight : COLOR.muted))
+            : CATEGORY_COLORS,
           legend: { show: false },
           plotOptions: {
             bar: {
@@ -248,148 +343,44 @@ function RankedBarCard({
 export function RepairBreakdownChart({
   byType,
   byCarType,
+  plainTitle = false,
 }: {
   byType: Charts['repair_by_type']
   byCarType: Charts['repair_by_car_type']
+  plainTitle?: boolean
 }) {
   const CHART_HELP = useChartHelp()
   const noun = useNoun()
   const [view, setView] = useState<'type' | 'carType'>('type')
-  const views = [
-    { key: 'type', label: 'ประเภทการซ่อม' },
-    { key: 'carType', label: `ประเภท${noun}` },
-  ] as const
   const toggle = (
-    <div className="inline-flex rounded-lg border bg-muted p-0.5 text-sm" role="group" aria-label="แยกค่าซ่อมตาม">
-      {views.map((v) => (
-        <button
-          key={v.key}
-          type="button"
-          aria-pressed={view === v.key}
-          onClick={() => setView(v.key)}
-          className={
-            view === v.key
-              ? 'rounded-md bg-card px-2.5 py-1 font-medium shadow-sm'
-              : 'rounded-md px-2.5 py-1 text-muted-foreground hover:text-foreground'
-          }
-        >
-          {v.label}
-        </button>
-      ))}
-    </div>
+    <ViewToggle
+      label="แยกค่าซ่อมตาม"
+      views={[
+        { key: 'type', label: 'ประเภทการซ่อม' },
+        { key: 'carType', label: `ประเภท${noun}` },
+      ]}
+      value={view}
+      onChange={setView}
+    />
   )
   return view === 'type' ? (
-    <RankedBarCard title="ค่าซ่อมแยกตามประเภทการซ่อม" help={CHART_HELP.repairByType} chart={byType} actions={toggle} />
+    <RankedBarCard
+      title="ค่าซ่อมแยกตามประเภทการซ่อม"
+      help={CHART_HELP.repairByType}
+      chart={byType}
+      actions={toggle}
+      note={breakdownNote(byType, 'type', noun)}
+      plainTitle={plainTitle}
+    />
   ) : (
     <RankedBarCard
       title={`ค่าซ่อมแยกตามประเภท${noun}`}
       help={CHART_HELP.repairByCarType}
       chart={byCarType}
       actions={toggle}
+      note={breakdownNote(byCarType, 'carType', noun)}
+      plainTitle={plainTitle}
     />
-  )
-}
-
-/* ---------- Pareto ค่าซ่อมตามรถ ---------- */
-
-const PARETO_TOP = 15
-
-function cumulativePercent(values: number[], total: number) {
-  const sums = values.reduce<number[]>((out, v) => [...out, (out.at(-1) ?? 0) + v], [])
-  return sums.map((s) => round2(percent(s, total)))
-}
-
-export function RepairParetoChart({ chart }: { chart: Charts['repair_by_car'] }) {
-  const CHART_HELP = useChartHelp()
-  const noun = useNoun()
-  // backend เรียงจากมากไปน้อยแล้ว
-  const named = chart.labels.map((l, i) => carLabel(l, chart.companies[i]))
-  const top = named.slice(0, PARETO_TOP)
-  const values = chart.series.slice(0, PARETO_TOP)
-  const rest = chart.series.slice(PARETO_TOP).reduce((a, b) => a + b, 0)
-  const restCount = named.length - top.length
-  // ไม่ใส่แท่ง "อื่น ๆ" เพราะยอดรวมของรถที่เหลือจะสูงจนแท่งของคันอื่นดูเล็ก -> บอกเป็นข้อความแทน
-  const labels = top
-  const bars = values
-
-  // % สะสมของรถทุกคัน (เรียงแล้ว)
-  const cumAll = cumulativePercent(chart.series, chart.total)
-  const cumulative = cumulativePercent(bars, chart.total)
-
-  // รถกี่คันแรกที่รวมกันถึง 80% ของค่าซ่อม
-  const carsTo80 = cumAll.findIndex((p) => p >= 80) + 1
-
-  const rows: ExportTable = [
-    ['ลำดับ', noun, 'บริษัท', 'ค่าซ่อม (บาท)', 'สัดส่วน (%)', 'สะสม (%)'],
-    ...chart.labels.map((label, i) => [
-      i + 1,
-      label,
-      chart.companies[i],
-      round2(chart.series[i]),
-      round2(percent(chart.series[i], chart.total)),
-      cumAll[i],
-    ]),
-  ]
-
-  const series = [
-    { name: 'ค่าซ่อม', type: 'column', data: bars },
-    { name: 'สัดส่วนสะสม', type: 'line', data: cumulative },
-  ]
-
-  return (
-    <ChartCard
-      title={`${noun}ที่ใช้ค่าซ่อมมากที่สุด`}
-      help={CHART_HELP.pareto}
-      unit="บาท, % สะสม"
-      description={[
-        carsTo80 > 0 &&
-          `${noun} ${carsTo80} จาก ${chart.labels.length} คัน ใช้ค่าซ่อมรวมกัน 80% ของทั้งหมด`,
-        restCount > 0 && `ไม่แสดงอีก ${restCount} คัน (รวม ${kilo(rest)} บาท) ดูได้ในไฟล์ Excel`,
-      ]
-        .filter(Boolean)
-        .join(' ')}
-      empty={chart.series.length === 0}
-      rows={rows}
-    >
-      <Chart
-        type="line"
-        height={360}
-        series={series}
-        options={baseOptions({
-          chart: { type: 'line' },
-          colors: [COLOR.repair, SIGNAL],
-          labels,
-          stroke: { width: [0, 3], curve: 'straight' },
-          markers: { size: [0, 4] },
-          plotOptions: { bar: { borderRadius: 4, columnWidth: '62%' } },
-          dataLabels: { enabled: false },
-          xaxis: { labels: { rotate: -45, rotateAlways: labels.length > 6, trim: true, maxHeight: 150 } },
-          yaxis: [
-            { title: { text: 'บาท' }, labels: { formatter: kilo } },
-            { opposite: true, min: 0, max: 100, tickAmount: 5, title: { text: '% สะสม' }, labels: { formatter: (v) => `${num(v, 0)}%` } },
-          ],
-          annotations: {
-            yaxis: [
-              {
-                y: 80,
-                yAxisIndex: 1,
-                borderColor: TEXT_MUTED,
-                strokeDashArray: 5,
-                label: { text: '80%', borderWidth: 0, style: { background: '#fff', color: TEXT, fontSize: '11px' } },
-              },
-            ],
-          },
-          tooltip: {
-            shared: true,
-            intersect: false,
-            y: {
-              formatter: (v, o) =>
-                v == null ? '-' : o?.seriesIndex === 0 ? baht(v) : `${num(v, 1)}%`,
-            },
-          },
-        })}
-      />
-    </ChartCard>
   )
 }
 
@@ -664,11 +655,17 @@ export function CarCostScatterChart({
 export function OilByMonthChart({
   chart,
   forecast,
+  actions,
+  prev,
 }: {
   chart: Charts['oil_by_month']
   forecast?: Schemas['Forecast'] | null
+  actions?: ReactNode
+  prev?: PrevAvg
 }) {
   const CHART_HELP = useChartHelp()
+  const avg = monthAvg(chart.liters)
+  const liters = (v: number) => `${num(v, 0)} ลิตร`
   const series = [
     { name: 'ปริมาณที่ใช้น้ำมัน (ลิตร)', type: 'column', data: chart.liters },
     { name: 'อัตราการใช้พลังงาน L/Km', type: 'line', data: chart.liter_per_km },
@@ -677,11 +674,17 @@ export function OilByMonthChart({
     <ChartCard
       title="ปริมาณที่ใช้น้ำมันเชื้อเพลิงรวม"
       help={CHART_HELP.oil}
+      actions={actions}
       unit="ลิตร, ลิตร/กม."
       description={
-        forecast
-          ? `คาดการณ์${forecast.current_label}และ${forecast.next_label} ราว ${num(forecast.oil.expected, 0)} ลิตร/เดือน (ช่วง ${num(forecast.oil.low, 0)}–${num(forecast.oil.high, 0)})`
-          : undefined
+        [
+          prevNote(avg, prev, liters),
+          forecast
+            ? `คาดการณ์${forecast.current_label}และ${forecast.next_label} ราว ${num(forecast.oil.expected, 0)} ลิตร/เดือน (ช่วง ${num(forecast.oil.low, 0)}–${num(forecast.oil.high, 0)})`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(' · ') || undefined
       }
       empty={chart.labels.length === 0}
       rows={seriesRows(chart.labels, series)}
@@ -690,21 +693,34 @@ export function OilByMonthChart({
         type="line"
         height={280}
         series={series}
-        options={comboOptions({
-          labels: chart.labels,
-          colors: [COLOR.oil, COLOR.line],
-          leftTitle: 'ลิตร',
-          rightTitle: 'L/Km',
-          leftFormat: (v) => num(v, 0),
-          rightFormat: (v) => num(v, 2),
-        })}
+        options={{
+          ...comboOptions({
+            labels: chart.labels,
+            colors: [COLOR.oil, COLOR.line],
+            leftTitle: 'ลิตร',
+            rightTitle: 'L/Km',
+            leftFormat: (v) => num(v, 0),
+            rightFormat: (v) => num(v, 2),
+          }),
+          annotations: { yaxis: avgLines(prev, (v) => num(v, 0)) },
+        }}
       />
     </ChartCard>
   )
 }
 
-export function WorkByMonthChart({ chart }: { chart: Charts['work_by_month'] }) {
+export function WorkByMonthChart({
+  chart,
+  actions,
+  prev,
+}: {
+  chart: Charts['work_by_month']
+  actions?: ReactNode
+  prev?: PrevAvg
+}) {
   const CHART_HELP = useChartHelp()
+  const avg = monthAvg(chart.hours)
+  const hours = (v: number) => `${num(v, 0)} ชม.`
   const series = [
     { name: 'ชั่วโมงทำงาน', type: 'column', data: chart.hours },
     { name: '% อัตราการทำงานเฉลี่ย', type: 'line', data: chart.percent },
@@ -713,7 +729,9 @@ export function WorkByMonthChart({ chart }: { chart: Charts['work_by_month'] }) 
     <ChartCard
       title="มิเตอร์ทำงานรวม"
       help={CHART_HELP.work}
+      actions={actions}
       unit="ชั่วโมง, %"
+      description={prevNote(avg, prev, hours)}
       empty={chart.labels.length === 0}
       rows={seriesRows(chart.labels, series)}
     >
@@ -721,15 +739,51 @@ export function WorkByMonthChart({ chart }: { chart: Charts['work_by_month'] }) 
         type="line"
         height={280}
         series={series}
-        options={comboOptions({
-          labels: chart.labels,
-          colors: [COLOR.work, COLOR.line],
-          leftTitle: 'ชั่วโมง',
-          rightTitle: '%',
-          leftFormat: (v) => num(v, 0),
-          rightFormat: (v) => `${num(v, 2)}%`,
-        })}
+        options={{
+          ...comboOptions({
+            labels: chart.labels,
+            colors: [COLOR.work, COLOR.line],
+            leftTitle: 'ชั่วโมง',
+            rightTitle: '%',
+            leftFormat: (v) => num(v, 0),
+            rightFormat: (v) => `${num(v, 2)}%`,
+          }),
+          annotations: { yaxis: avgLines(prev, (v) => num(v, 0)) },
+        }}
       />
     </ChartCard>
+  )
+}
+
+/** น้ำมัน / ชั่วโมงทำงานรายเดือน: สลับในกราฟเดียว (ยอดรวมอยู่ในตัวเลขสรุปด้านบนแล้ว) */
+export function UsageByMonthChart({
+  oil,
+  work,
+  forecast,
+  prevOil,
+  prevWork,
+}: {
+  oil: Charts['oil_by_month']
+  work: Charts['work_by_month']
+  forecast?: Schemas['Forecast'] | null
+  prevOil?: PrevAvg
+  prevWork?: PrevAvg
+}) {
+  const [view, setView] = useState<'oil' | 'work'>('oil')
+  const toggle = (
+    <ViewToggle
+      label="แสดงรายเดือนของ"
+      views={[
+        { key: 'oil', label: 'น้ำมัน' },
+        { key: 'work', label: 'ชั่วโมงทำงาน' },
+      ]}
+      value={view}
+      onChange={setView}
+    />
+  )
+  return view === 'oil' ? (
+    <OilByMonthChart chart={oil} forecast={forecast} actions={toggle} prev={prevOil} />
+  ) : (
+    <WorkByMonthChart chart={work} actions={toggle} prev={prevWork} />
   )
 }

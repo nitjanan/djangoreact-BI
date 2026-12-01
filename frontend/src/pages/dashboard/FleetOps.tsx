@@ -21,7 +21,6 @@ import { Kpi, KpiStrip } from "./Kpi";
 
 type Downtime = Schemas["Downtime"];
 type PartPrices = Schemas["PartPrices"];
-type PartPrice = Schemas["PartPrice"];
 type SelectCar = (carId: number, branchCompanyId: string) => void;
 
 const PREVIEW_ROWS = 8;
@@ -339,108 +338,98 @@ export function DowntimeTimeline({ data, onSelectCar }: { data: Downtime; onSele
   );
 }
 
-/* ---------- ⑧ ราคาอะไหล่ที่เปลี่ยนไป ---------- */
+/* ---------- ⑧ ราคาอะไหล่ที่เปลี่ยนไป (แสดงในการ์ดอะไหล่ Parts.tsx) ---------- */
 
-export function PartPricesPanel({ data }: { data: PartPrices }) {
-  const HELP = useChartHelp();
+/** รายการอะไหล่ที่ราคาต่อหน่วยขึ้น/ลง (ไม่มีกรอบ ใช้ในการ์ดอะไหล่) */
+export function PartPricesBody({ data }: { data: PartPrices }) {
   const [dir, setDir] = useState<"up" | "down">("up");
   const [showAll, setShowAll] = useState(false);
   const list = data[dir];
   const parts = showAll ? list : list.slice(0, PREVIEW_ROWS);
-  const exportRow = (p: PartPrice) => [
-    p.stkcod, p.name, p.unit, p.first_date, p.first_price, p.last_date, p.last_price, p.change, p.period_qty, p.impact,
-  ]; // prettier-ignore
-  const rows: ExportTable = [
-    ["รหัส", "ชื่ออะไหล่", "หน่วย", "จ่ายครั้งแรก", "ราคาเดิม/หน่วย", "จ่ายล่าสุด", "ราคาล่าสุด/หน่วย", "เปลี่ยน (%)", "จำนวนที่ใช้ในช่วงนี้", "จ่ายเพิ่ม/ลด (บาท)"],
-    ...data.up.map(exportRow),
-    ...data.down.map(exportRow),
-  ];
   const chip = (active: boolean) =>
     cn(
       "rounded-full border px-3 py-1 text-sm transition-colors",
       active ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-muted",
     );
 
-  return (
-    <Panel
-      help={HELP.partPrices}
-      title="ราคาอะไหล่ที่เปลี่ยนไป"
-      note={`ราคาต่อหน่วยจากใบจ่ายสินค้าภายใน · ราคาเดิม/ล่าสุด = ค่ากลางของการจ่าย 3 ครั้งแรก/ล่าสุด (ย้อนไปถึงปีก่อน) · ไม่นับรายการราคาตามงาน (ค่าแรง จ้างทำ) และที่เปลี่ยนไม่ถึง ${num(data.min_change, 0)}%`}
-      rows={rows}
-      unit="บาท"
-    >
-      {data.up.length + data.down.length === 0 ? (
+  if (data.up.length + data.down.length === 0) {
+    return (
+      <div className="p-4">
         <Empty>ไม่พบอะไหล่ที่ราคาเปลี่ยนในช่วงนี้ (เทียบได้ {num(data.compared, 0)} รายการ)</Empty>
+      </div>
+    );
+  }
+  return (
+    <div className="grid gap-3 py-3">
+      <div className="flex flex-wrap items-center gap-2 px-4">
+        <button type="button" className={chip(dir === "up")} aria-pressed={dir === "up"} onClick={() => { setDir("up"); setShowAll(false); }}>
+          ราคาขึ้น <span className="tabular-nums opacity-80">{num(data.up_count, 0)}</span>
+        </button>
+        <button type="button" className={chip(dir === "down")} aria-pressed={dir === "down"} onClick={() => { setDir("down"); setShowAll(false); }}>
+          ราคาลง <span className="tabular-nums opacity-80">{num(data.down_count, 0)}</span>
+        </button>
+        <span className="text-sm text-muted-foreground">
+          จาก {num(data.compared, 0)} รายการที่เทียบได้ · ผลต่อค่าใช้จ่ายในช่วงนี้สุทธิ{" "}
+          <span className={cn("font-semibold tabular-nums", data.impact > 0 ? "text-destructive" : "text-foreground")}>
+            {data.impact > 0 ? "+" : ""}
+            {num(data.impact, 0)} บาท
+          </span>
+        </span>
+      </div>
+      {list.length === 0 ? (
+        <div className="px-4">
+          <Empty>ไม่มีรายการ</Empty>
+        </div>
       ) : (
-        <>
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="button" className={chip(dir === "up")} aria-pressed={dir === "up"} onClick={() => { setDir("up"); setShowAll(false); }}>
-              ราคาขึ้น <span className="tabular-nums opacity-80">{num(data.up_count, 0)}</span>
-            </button>
-            <button type="button" className={chip(dir === "down")} aria-pressed={dir === "down"} onClick={() => { setDir("down"); setShowAll(false); }}>
-              ราคาลง <span className="tabular-nums opacity-80">{num(data.down_count, 0)}</span>
-            </button>
-            <span className="text-sm text-muted-foreground">
-              จาก {num(data.compared, 0)} รายการที่เทียบได้ · ผลต่อค่าใช้จ่ายในช่วงนี้สุทธิ{" "}
-              <span className={cn("font-semibold tabular-nums", data.impact > 0 ? "text-destructive" : "text-foreground")}>
-                {data.impact > 0 ? "+" : ""}
-                {num(data.impact, 0)} บาท
-              </span>
-            </span>
-          </div>
-          {list.length === 0 ? (
-            <Empty>ไม่มีรายการ</Empty>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>อะไหล่</TableHead>
-                  <TableHead className="text-right">ราคาเดิม</TableHead>
-                  <TableHead className="text-right">ล่าสุด</TableHead>
-                  <TableHead className="text-right">เปลี่ยน</TableHead>
-                  <TableHead>ราคาแต่ละครั้ง</TableHead>
-                  <TableHead className="text-right">ใช้ในช่วงนี้</TableHead>
-                  <TableHead className="text-right">จ่ายเพิ่ม/ลด</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {parts.map((p) => (
-                  <TableRow key={p.stkcod}>
-                    <TableCell className="max-w-64">
-                      <div className="truncate font-medium" title={p.name}>{p.name || p.stkcod}</div>
-                      <div className="text-xs text-muted-foreground">{p.stkcod}</div>
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {num(p.first_price, 2)}
-                      <div className="text-xs text-muted-foreground">{thaiDate(p.first_date)}</div>
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {num(p.last_price, 2)}
-                      <div className="text-xs text-muted-foreground">{thaiDate(p.last_date)}</div>
-                    </TableCell>
-                    <TableCell className={cn("text-right font-medium tabular-nums", p.change > 0 ? "text-destructive" : "text-chart-1")}>
-                      {p.change > 0 ? "+" : ""}
-                      {num(p.change, 1)}%
-                    </TableCell>
-                    <TableCell>
-                      <Sparkline values={p.prices} label={`ราคาต่อหน่วยแต่ละครั้งของ ${p.name}`} />
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {num(p.period_qty, 0)} {p.unit}
-                    </TableCell>
-                    <TableCell className="text-right font-medium tabular-nums">
-                      {p.impact > 0 ? "+" : ""}
-                      {num(p.impact, 0)}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-          <ShowMore total={list.length} showAll={showAll} onToggle={() => setShowAll((v) => !v)} />
-        </>
+        <Table className="text-sm">
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead className="pl-4">อะไหล่</TableHead>
+              <TableHead className="text-right">ราคาเดิม</TableHead>
+              <TableHead className="text-right">ล่าสุด</TableHead>
+              <TableHead className="text-right">เปลี่ยน</TableHead>
+              <TableHead>ราคาแต่ละครั้ง</TableHead>
+              <TableHead className="text-right">ใช้ในช่วงนี้</TableHead>
+              <TableHead className="pr-4 text-right">จ่ายเพิ่ม/ลด</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {parts.map((p) => (
+              <TableRow key={p.stkcod}>
+                <TableCell className="max-w-64 pl-4">
+                  <div className="truncate font-medium" title={p.name}>{p.name || p.stkcod}</div>
+                  <div className="text-xs text-muted-foreground">{p.stkcod}</div>
+                </TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {num(p.first_price, 2)}
+                  <div className="text-xs text-muted-foreground">{thaiDate(p.first_date)}</div>
+                </TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {num(p.last_price, 2)}
+                  <div className="text-xs text-muted-foreground">{thaiDate(p.last_date)}</div>
+                </TableCell>
+                <TableCell className={cn("text-right font-medium tabular-nums", p.change > 0 ? "text-destructive" : "text-chart-1")}>
+                  {p.change > 0 ? "+" : ""}
+                  {num(p.change, 1)}%
+                </TableCell>
+                <TableCell>
+                  <Sparkline values={p.prices} label={`ราคาต่อหน่วยแต่ละครั้งของ ${p.name}`} />
+                </TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {num(p.period_qty, 0)} {p.unit}
+                </TableCell>
+                <TableCell className="pr-4 text-right font-medium tabular-nums">
+                  {p.impact > 0 ? "+" : ""}
+                  {num(p.impact, 0)}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       )}
-    </Panel>
+      <div className="px-4 empty:hidden">
+        <ShowMore total={list.length} showAll={showAll} onToggle={() => setShowAll((v) => !v)} />
+      </div>
+    </div>
   );
 }
-

@@ -15,9 +15,7 @@ import { Button } from "@/components/ui/button";
 import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -28,17 +26,11 @@ import { num } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 import { ChangeNote } from "./Kpi";
-import {
-  compareLabel,
-  PERIOD_OPTIONS,
-  pctChange,
-  periodKey,
-  periodLabel,
-} from "./period";
+import { MonthRangeSelect } from "./MonthRangeSelect";
+import { compareLabel, pctChange, periodLabel } from "./period";
 
 const THIS_YEAR = new Date().getFullYear();
 const THIS_MONTH = new Date().getMonth() + 1;
-const PERIOD_GROUPS = ["", "ครึ่งปี", "ไตรมาส", "เดือน"];
 
 /**
  * แผงหัวหน้าแบบแผงควบคุมเครื่องจักร: บริษัท/แผนกที่กำลังดู + ค่าซ่อมรวม + แท่งรายเดือน
@@ -52,6 +44,8 @@ export function HeroPanel({
   canSync,
   syncing,
   onSync,
+  syncingWeight,
+  onSyncWeight,
   summary,
 }: {
   companyName: string;
@@ -61,6 +55,8 @@ export function HeroPanel({
   canSync: boolean;
   syncing: boolean;
   onSync: () => void;
+  syncingWeight: boolean;
+  onSyncWeight: () => void;
   /** แถบตัวเลขสรุปของทุกคันในตัวกรอง (แสดงในแผงหัวใต้ค่าซ่อมรวม) */
   summary?: ReactNode;
 }) {
@@ -81,7 +77,6 @@ export function HeroPanel({
   const range = data
     ? { from: data.filters.month_from, to: data.filters.month_to }
     : { from: 1, to: lastMonth };
-  const selectedKey = periodKey(range, lastMonth, wholeYear);
   const years = data?.filters.years ?? [year];
   const compare = data?.compare;
 
@@ -159,6 +154,7 @@ export function HeroPanel({
                 data.car_types.find((t) => t.id === data.filters.car_type)
                   ?.name ?? `ทุกประเภท${data.filters.unit_noun}`,
                 data.brands.find((b) => b.key === data.filters.brand)?.label,
+                data.models.find((m) => m.key === data.filters.model)?.label,
                 periodLabel(year, range, wholeYear),
               ]
                 .filter(Boolean)
@@ -191,7 +187,6 @@ export function HeroPanel({
               against={compareLabel(compare)}
             />
           )}
-          {data && <MonthBars chart={data.charts.repair_vs_work} />}
         </div>
       </div>
 
@@ -263,46 +258,12 @@ export function HeroPanel({
                 ))}
               </SelectContent>
             </Select>
-            <Select
-              value={selectedKey}
-              onValueChange={(key) => {
-                const o = PERIOD_OPTIONS.find((p) => p.key === key);
-                if (!o) return;
-                if (o.key === "all") params.selectPeriod(year, null, null);
-                else
-                  params.selectPeriod(year, o.from, Math.min(o.to, lastMonth));
-              }}
-            >
-              <SelectTrigger
-                className="w-52 border-white/20 bg-white/5 text-white hover:bg-white/10 [&_svg]:text-plate-muted"
-                aria-label="ช่วงเดือน"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {selectedKey === "custom" && (
-                  <SelectItem value="custom" disabled>
-                    {periodLabel(year, range, false)}
-                  </SelectItem>
-                )}
-                {PERIOD_GROUPS.map((group) => (
-                  <SelectGroup key={group || "all"}>
-                    {group && <SelectLabel>{group}</SelectLabel>}
-                    {PERIOD_OPTIONS.filter((o) => o.group === group).map(
-                      (o) => (
-                        <SelectItem
-                          key={o.key}
-                          value={o.key}
-                          disabled={o.from > lastMonth}
-                        >
-                          {o.label}
-                        </SelectItem>
-                      ),
-                    )}
-                  </SelectGroup>
-                ))}
-              </SelectContent>
-            </Select>
+            <MonthRangeSelect
+              year={year}
+              range={range}
+              wholeYear={wholeYear}
+              onSelect={(from, to) => params.selectPeriod(year, from, to)}
+            />
           </div>
           <Button
             variant="ghost"
@@ -313,14 +274,30 @@ export function HeroPanel({
             ล้างตัวกรอง
           </Button>
           {canSync && (
-            <Button
-              onClick={onSync}
-              disabled={syncing}
-              className="bg-signal text-signal-foreground hover:bg-signal/90"
-            >
-              {syncing ? <Loader2 className="animate-spin" /> : <Download />}
-              อัปเดตข้อมูล
-            </Button>
+            <>
+              <Button
+                onClick={onSync}
+                disabled={syncing}
+                title="ค่าซ่อม น้ำมัน ชั่วโมงทำงาน ใบแจ้งซ่อม จาก webstock ตั้งแต่ต้นปีก่อน"
+                className="bg-signal text-signal-foreground hover:bg-signal/90"
+              >
+                {syncing ? <Loader2 className="animate-spin" /> : <Download />}
+                อัปเดต webstock
+              </Button>
+              <Button
+                onClick={onSyncWeight}
+                disabled={syncingWeight}
+                title="ข้อมูลผลิตของโรงโม่ทั้งหมดตั้งแต่ 1 ม.ค. 2024 จาก webweight (ใช้เวลานาน)"
+                className="bg-signal text-signal-foreground hover:bg-signal/90"
+              >
+                {syncingWeight ? (
+                  <Loader2 className="animate-spin" />
+                ) : (
+                  <Download />
+                )}
+                อัปเดต webweight
+              </Button>
+            </>
           )}
           <LastSynced at={data?.last_synced_at} />
         </div>
@@ -435,30 +412,5 @@ function LastSynced({ at }: { at: string | null | undefined }) {
         "ยังไม่เคยอัปเดต"
       )}
     </span>
-  );
-}
-
-/** แท่งค่าซ่อมรายเดือนขนาดเล็ก — เดือนล่าสุดเป็นสีเหลืองอำพัน */
-function MonthBars({ chart }: { chart: Schemas["RepairVsWorkChart"] }) {
-  const max = Math.max(...chart.repair, 1);
-  if (chart.repair.length === 0) return null;
-  return (
-    <div
-      className="flex h-10 items-end gap-1"
-      role="img"
-      aria-label="ค่าซ่อมรายเดือน"
-    >
-      {chart.repair.map((v, i) => (
-        <span
-          key={chart.labels[i]}
-          title={`${chart.labels[i]}: ${num(v, 0)} บาท`}
-          className={cn(
-            "w-3 rounded-t-sm bg-plate-muted/40",
-            i === chart.repair.length - 1 && "bg-signal",
-          )}
-          style={{ height: `${Math.max((v / max) * 100, 4)}%` }}
-        />
-      ))}
-    </div>
   );
 }

@@ -1,4 +1,5 @@
 from django.contrib.auth.models import User
+from django.core.exceptions import ValidationError
 from django.db import models
 
 
@@ -153,6 +154,11 @@ class BaseCar(models.Model):
     )
     brand = models.CharField(max_length=100, blank=True, null=True, verbose_name="ยี่ห้อ")
     car_model = models.CharField(max_length=100, blank=True, null=True, verbose_name="รุ่น")
+    # จากบันทึกการใช้รถ (webstock CarLogbook) ใบล่าสุดที่กรอกเลขไมล์ (เครื่องจักรเป็นเลขชั่วโมง)
+    last_mile = models.DecimalField(
+        max_digits=15, decimal_places=2, null=True, blank=True, verbose_name="เลขไมล์ล่าสุด"
+    )
+    last_mile_date = models.DateField(null=True, blank=True, verbose_name="วันที่ของเลขไมล์ล่าสุด")
 
     class Meta:
         db_table = "BaseCar"
@@ -506,7 +512,240 @@ class SummaryRepairDoc(models.Model):
         return f"{self.docnum}:{self.car}"
 
 
+# PRODUCTION (webweight)
+# จับคู่โรงโม่/เครื่องจักรของ webweight ได้เฉพาะรถในแผนกนี้ (ชื่อแผนกจาก webstock)
+MILL_MACHINE_DEP = "เครื่องจักรโรงโม่"
+
+
+def mill_cars(branch_company_id):
+    """เครื่องจักรโรงโม่ที่บริษัทนี้ใช้จริง = แถว sum_car_dep ของบริษัทนั้นในแผนกเครื่องจักรโรงโม่
+
+    รหัสรถใช้ร่วมกันหลายบริษัท (SM1 มีทั้งศิลาชัยและเจ.โอ.บี) แถว sum_car_dep คือ บริษัท + รถ จึงตรงกับเครื่องจริง
+    ยังไม่เลือกบริษัท = ไม่มีตัวเลือก (ต้องเลือกบริษัทก่อน)
+    """
+    if not branch_company_id:
+        return SummaryCarDep.objects.none()
+    return SummaryCarDep.objects.filter(
+        branch_company_id=branch_company_id, car_dep__name=MILL_MACHINE_DEP
+    )
+
+
+def _check_mill_car(branch_company_id, company_car):
+    if company_car is not None and company_car.branch_company_id != branch_company_id:
+        # ไม่ผูกกับช่องไหน: หน้ารายการที่แก้แค่บริษัทไม่มีช่องรถ ถ้าผูกไว้ Django จะ error 500
+        raise ValidationError(
+            f"{company_car} เป็นเครื่องจักรของบริษัท {company_car.branch_company} "
+            "ไม่ใช่บริษัทของโรงโม่นี้ ล้างช่องรถหรือเลือกบริษัทให้ตรงก่อน"
+        )
+
+
+class ProductionSite(models.Model):
+    """โรงโม่ (base_site ของ webweight) จับคู่กับรถ/เครื่องจักรใน dashboard
+
+    แถวสร้างเองตอน sync (ชื่อ/บริษัท/เป้าอัปเดตจาก webweight ทุกครั้ง) ส่วนช่อง company_car ให้คนเลือกในหน้า Admin
+    เช่น 009PL โรงโม่ 1 SLC = ศิลาชัย SM1 โรงโม่1 — sync ไม่แตะช่องนี้ ชื่อสองระบบเขียนไม่เหมือนกันจึงไม่จับคู่อัตโนมัติ
+    """
+
+    site_id = models.CharField(
+        primary_key=True, max_length=120, verbose_name="รหัสปลายทาง (webweight)"
+    )
+    name = models.CharField(max_length=255, blank=True, default="", verbose_name="ชื่อโรงโม่")
+    company_code = models.CharField(max_length=20, blank=True, default="", verbose_name="บริษัท")
+    target = models.DecimalField(
+        max_digits=10, decimal_places=2, null=True, blank=True, verbose_name="กำลังการผลิต (ตัน/ชม.)"
+    )
+    # บริษัทของ webweight (company_code) กับของ dashboard/webstock ใช้รหัสคนละชุด (SLC = S1 ศิลาชัย)
+    # sync เติมให้เฉพาะรหัสที่รู้แน่ (ดู sync_production.DEFAULT_BRANCH) ที่เหลือเลือกใน Admin
+    branch_company = models.ForeignKey(
+        BaseBranchCompany,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="production_sites",
+        verbose_name="บริษัทใน dashboard",
+    )
+    # แถว sum_car_dep (บริษัท + รถ) ไม่ใช่ BaseCar: รถจริง = company_car.ext_id (BaseCar.id)
+    company_car = models.ForeignKey(
+        SummaryCarDep,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="production_sites",
+        limit_choices_to={"car_dep__name": MILL_MACHINE_DEP},
+        verbose_name="รถ/เครื่องจักรใน dashboard",
+    )
+    v_stamp = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "production_site"
+        ordering = ("site_id",)
+        verbose_name = "โรงโม่ (webweight)"
+        verbose_name_plural = "จับคู่โรงโม่ webweight กับรถ/เครื่องจักร"
+
+    def __str__(self):
+        return f"{self.site_id} {self.name}"
+
+    def clean(self):
+        _check_mill_car(self.branch_company_id, self.company_car)
+
+
+class ProductionMachineMap(models.Model):
+    """ประเภทเครื่องจักรของ webweight (base_machine_type) ในโรงโม่หนึ่ง -> รถ/เครื่องจักรใน dashboard
+
+    ต้องจับคู่ต่อโรงโม่ เพราะ "Jaw Crusher" มีทุกโรงโม่ เช่น Jaw Crusher ของ โรงโม่ 1 JOB = FM1 Jaw Crusher#1
+    webweight บันทึกแค่ประเภท ไม่แยกเครื่อง (#1/#2) โรงโม่ที่มี Jaw 2 เครื่องจึงเลือกได้เครื่องเดียว
+    แถวสร้างเองตอน sync จากประเภทที่มีใน loss/machine item (ไม่รวมหมวดสาเหตุ ดู LOSS_CATEGORY_TYPES)
+    ช่อง company_car (แถว sum_car_dep = บริษัท + รถ) ให้คนเลือกใน Admin — sync ไม่แตะ
+    """
+
+    site = models.ForeignKey(
+        ProductionSite, on_delete=models.CASCADE, related_name="machine_maps", verbose_name="โรงโม่"
+    )
+    machine_type_id = models.IntegerField(verbose_name="รหัสประเภทเครื่องจักร (webweight)")
+    machine_type = models.CharField(max_length=255, blank=True, default="", verbose_name="ประเภท")
+    machine_kind = models.CharField(max_length=1, blank=True, default="", verbose_name="M/S")
+    company_car = models.ForeignKey(
+        SummaryCarDep,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="production_machines",
+        limit_choices_to={"car_dep__name": MILL_MACHINE_DEP},
+        verbose_name="รถ/เครื่องจักรใน dashboard",
+    )
+    v_stamp = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "production_machine_map"
+        ordering = ("site_id", "machine_type_id")
+        unique_together = ("site", "machine_type_id")
+        verbose_name = "เครื่องจักรในโรงโม่ (webweight)"
+        verbose_name_plural = "จับคู่เครื่องจักรในโรงโม่ webweight กับรถ/เครื่องจักร"
+
+    def __str__(self):
+        return f"{self.site_id} {self.machine_type}"
+
+    def clean(self):
+        _check_mill_car(self.site.branch_company_id if self.site_id else None, self.company_car)
+
+
+class SummaryProduction(models.Model):
+    """บันทึกปฏิบัติงานการผลิต 1 วัน 1 line ของโรงโม่ (production ของ webweight)
+
+    id = production.id ของ webweight (ตั้งเองไม่ auto) ลูกจึงอ้างได้ทันทีตอน bulk_create
+    เวลาทุกช่องเป็นชั่วโมง ส่วนยอดผลิตจริงคือ scale_tons (ตาชั่งโรงโม่ ไม่แยก line)
+    ตัวเลขระดับโรงโม่ (เวลา/ตัน) ให้นับเฉพาะ line 1 ไม่งั้นโรงโม่ที่มีหลาย line จะนับซ้ำ (webweight ทำแบบเดียวกัน)
+    """
+
+    id = models.BigIntegerField(primary_key=True)
+    production_date = models.DateField(db_index=True)
+    summary_date = models.DateField(db_index=True)  # วันที่ 1 ของเดือน production_date
+    year = models.IntegerField()
+    month = models.IntegerField()
+
+    site = models.ForeignKey(ProductionSite, on_delete=models.PROTECT, related_name="productions")
+    line = models.PositiveSmallIntegerField(null=True, blank=True)  # base_line_type.id 1/2/3
+    company_code = models.CharField(max_length=20, blank=True, default="")
+
+    goal = models.DecimalField(
+        max_digits=20, decimal_places=2, null=True, blank=True
+    )  # เป้าต่อวัน (ตัน)
+    scale_tons = models.DecimalField(max_digits=20, decimal_places=3, null=True, blank=True)
+    production_volume = models.DecimalField(max_digits=20, decimal_places=2, null=True, blank=True)
+    capacity_per_hour = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+
+    plan_hours = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    run_hours = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    actual_hours = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    loss_hours = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    uncontrol_hours = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    working_hours = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+
+    v_stamp = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "sum_production"
+        ordering = ("production_date", "site_id", "line")
+
+    def __str__(self):
+        return f"{self.production_date} {self.site_id} L{self.line}"
+
+
+class SummaryProductionLoss(models.Model):
+    """เวลาที่เสียไปของวันผลิตนั้น แยกสาเหตุ x ประเภทเครื่องจักร (production_loss_item)
+
+    machine_kind: M = เครื่องจักรหลัก (Jaw, Cone, ตะแกรงสั่น ...)
+                  S = หมวดอื่น (กระบวนการ, คน, Uncontrol ...)
+    """
+
+    production = models.ForeignKey(
+        SummaryProduction, on_delete=models.CASCADE, related_name="losses"
+    )
+    loss_type_id = models.IntegerField(null=True, blank=True)
+    loss_type = models.CharField(max_length=255, blank=True, default="")
+    machine_type_id = models.IntegerField(null=True, blank=True)
+    machine_type = models.CharField(max_length=255, blank=True, default="")
+    machine_kind = models.CharField(max_length=1, blank=True, default="")
+    hours = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+
+    class Meta:
+        db_table = "sum_production_loss"
+
+    def __str__(self):
+        return f"{self.production_id} {self.machine_type} {self.loss_type}"
+
+
+class SummaryProductionMachine(models.Model):
+    """เลขชั่วโมงเครื่องจักรแต่ละตัวของวันผลิตนั้น (production_machine_item)"""
+
+    production = models.ForeignKey(
+        SummaryProduction, on_delete=models.CASCADE, related_name="machines"
+    )
+    machine_type_id = models.IntegerField(null=True, blank=True)
+    machine_type = models.CharField(max_length=255, blank=True, default="")
+    machine_kind = models.CharField(max_length=1, blank=True, default="")
+    mile_start = models.DecimalField(max_digits=20, decimal_places=2, null=True, blank=True)
+    mile_end = models.DecimalField(max_digits=20, decimal_places=2, null=True, blank=True)
+    hours = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+
+    class Meta:
+        db_table = "sum_production_machine"
+
+    def __str__(self):
+        return f"{self.production_id} {self.machine_type}"
+
+
 # REPORT EMAIL
+
+
+class SummaryProductionWork(models.Model):
+    """ชั่วโมงเดินเครื่องรายเดือนของเครื่องจักรโรงโม่ (บริษัท + รถ) จาก webweight
+
+    webstock ไม่มีบันทึกการใช้รถของเครื่องจักรโรงโม่ หน้า Maintenance แท็บเครื่องจักรโรงโม่
+    จึงใช้ตารางนี้แทน SummaryWork (ช่องเหมือนกัน: count_diff_time = จำนวนวันที่เดินเครื่อง)
+    สร้างใหม่ทั้งตารางจากข้อมูลผลิต line 1 + การจับคู่ใน Admin (sync_production.rebuild_production_work)
+    """
+
+    summary_date = models.DateField(db_index=True)
+    year = models.IntegerField()
+    month = models.IntegerField()
+    month_th = models.CharField(max_length=20, null=True, blank=True)
+    run_hours = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    count_diff_time = models.IntegerField(default=0)
+    branch_company = models.ForeignKey(BaseBranchCompany, on_delete=models.CASCADE)
+    car_dep = models.ForeignKey(BaseCarDepartment, on_delete=models.PROTECT)
+    car = models.ForeignKey(BaseCar, on_delete=models.CASCADE)
+    v_stamp = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "sum_production_work"
+        verbose_name = "ชั่วโมงเดินเครื่องโรงโม่ (webweight)"
+        verbose_name_plural = verbose_name
+
+    def __str__(self):
+        return f"{self.car_id} {self.year}-{self.month:02d} {self.run_hours} ชม."
+
+
 class ReportSubscription(models.Model):
     """ผู้รับรายงานสรุปทางอีเมล (PDF) รายสัปดาห์/รายเดือน — ส่งด้วยคำสั่ง send_fleet_reports"""
 

@@ -31,7 +31,7 @@ class Command(Utf8OutputCommand):
         parser.add_argument(
             "--full",
             action="store_true",
-            help=f'ดึงตั้งแต่ {sync.SYNC_START_DATE:%d/%m/%Y} เหมือนปุ่ม "อัปเดตข้อมูล" (ใช้เวลานานกว่า)',
+            help='ดึงตั้งแต่ต้นปีก่อน เหมือนปุ่ม "อัปเดต webstock" (ใช้เวลานานกว่า)',
         )
         parser.add_argument(
             "--date",

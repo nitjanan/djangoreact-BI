@@ -28,7 +28,11 @@ export const COLOR = {
   work: PALETTE[4], // ชั่วโมงทำงาน - ม่วงฟ้า
   failure: PALETTE[1], // จำนวนครั้งที่เสีย - ปะการัง (สีเตือนของธีม)
   highlight: PALETTE[1], // จุดเน้น/คันที่เลือก - ปะการัง (เดียวกับ --signal)
+  muted: '#cbd2d8', // ส่วนที่ไม่ใช่ประเด็นของกราฟ - เทาอ่อน
 }
+
+/** สีของสิ่งที่กราฟต้องการชี้ (อันดับ 1, 2, ...) ที่เหลือใช้ COLOR.muted */
+export const FOCUS = [PALETTE[1], PALETTE[5], PALETTE[3]]
 
 /** ค่าเริ่มต้นของทุกกราฟ (เดิม: window.Apex) */
 export function baseOptions(extra: ApexOptions): ApexOptions {

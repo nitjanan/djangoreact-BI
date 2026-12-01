@@ -13,14 +13,14 @@ frontend/   React 19 + TypeScript + Vite + Tailwind v4 + shadcn/ui
 เปิด MySQL ใน XAMPP ก่อน แล้วรัน 2 terminal:
 
 ```bash
-cd backend && uv run python manage.py runserver 8001
+cd backend && uv run python manage.py runserver 8003
 ```
 
 ```bash
 cd frontend && npm install && npm run dev
 ```
 
-เปิด http://localhost:5173 — Vite ส่ง `/api`, `/admin`, `/static` ต่อไปที่ Django (8001)
+เปิด http://localhost:5173 — Vite ส่ง `/api`, `/admin`, `/static` ต่อไปที่ Django (8003)
 จึงอยู่ origin เดียวกัน ใช้ session cookie ได้โดยไม่ต้องตั้ง CORS
 
 ## Frontend
@@ -65,13 +65,13 @@ cd backend
 cp .env.example .env
 uv sync
 uv run python manage.py migrate      # ฐานเดิม: แค่สร้างตารางของ app ใหม่ (ถ้ามี)
-uv run python manage.py runserver 8001
+uv run python manage.py runserver 8003
 ```
 
-- Swagger: http://localhost:8001/api/docs/
-- Admin:   http://localhost:8001/admin/
+- Swagger: http://localhost:8003/api/docs/
+- Admin:   http://localhost:8003/admin/
 
-> ใช้พอร์ต 8001 เพราะ `MAINTENANCE_API_BASE` (webstock บนเครื่อง) ใช้ 8000 อยู่
+> ใช้พอร์ต 8003 เพราะ `MAINTENANCE_API_BASE` (webstock บนเครื่อง) ใช้ 8000 อยู่
 
 ทดสอบและ lint:
 
@@ -135,6 +135,32 @@ Windows Task Scheduler บนเครื่อง server (Create Task):
 
 ทดสอบงานที่ตั้งไว้: คลิกขวา > Run แล้วดูคอลัมน์ Last Run Result (`0x0` = สำเร็จทุกขั้น, `0x1` = มีขั้นที่ล้ม)
 
+#### ข้อมูลการผลิตของโรงโม่ (webweight)
+
+คำสั่ง `sync_webweight` ดึงบันทึกปฏิบัติงานการผลิต (ชั่วโมงแผน/เดินเครื่อง, เวลาสูญเสียแยกสาเหตุและเครื่องจักร,
+เลขชั่วโมงเครื่อง, ตันจากตาชั่งโรงโม่) จาก API `/production/api/between/<start>/<end>/` ของ webweight
+แยกจาก `sync_webstock` (webweight ล่ม งาน webstock ยังผ่าน)
+
+1. Admin > Base API เพิ่มแถว `apiname` = `webweight` (URL, ชื่อผู้ใช้, รหัสผ่านของ webweight)
+2. ครั้งแรกรัน `uv run python manage.py sync_webweight --full` (ตั้งแต่ 01/01/2024)
+3. Admin > **จับคู่โรงโม่ webweight กับรถ/เครื่องจักร** เลือก **บริษัทใน dashboard** ก่อน
+   (SLC = S1 ศิลาชัย และ JOB = J1 เจ.โอ.บี sync เติมให้เอง) เพราะรหัสรถใช้ร่วมกันหลายบริษัท
+   (SM1 มีทั้งศิลาชัยและเจ.โอ.บี) ช่องรถจะมีเฉพาะเครื่องจักรโรงโม่ของบริษัทนั้น แล้วเลือกรถให้แต่ละโรงโม่
+   (เช่น 009PL โรงโม่ 1 SLC = ศิลาชัย SM1 โรงโม่1) และในหน้าโรงโม่นั้นเลือกรถให้เครื่องจักรแต่ละประเภท
+   (เช่น Jaw Crusher ของโรงโม่ JOB = เจ.โอ.บี FM1 Jaw Crusher#1) หรือทำทีละหลายแถวที่
+   Admin > **จับคู่เครื่องจักรในโรงโม่ webweight กับรถ/เครื่องจักร** — จับคู่ต่อโรงโม่ เพราะ Jaw Crusher มีทุกโรงโม่
+   หมวดสาเหตุ (กระบวนการผลิต, คนผลิต, Uncontrol, ระบบมีปัญหา, บำรุงรักษา, ปัญหาอื่นๆ) ไม่ต้องจับคู่
+   ช่องรถเลือกได้เฉพาะรถในแผนก "เครื่องจักรโรงโม่" คำสั่งจะพิมพ์รายชื่อโรงโม่และเครื่องจักรที่ยังไม่ได้จับคู่ทุกครั้ง
+4. ตั้ง Task Scheduler อีกงาน Daily 06:10 Arguments `run python manage.py sync_webweight` (ย้อนหลัง 3 เดือน)
+
+ตัวเลขระดับโรงโม่ (ชั่วโมง/ตัน) ให้นับเฉพาะ `line = 1` โรงโม่ที่มีหลาย line บันทึกเวลาซ้ำกันทุก line
+และตาชั่งไม่แยก line (`scale_tons` เท่ากันทุก line) — ช่อง `production_volume` ใน webweight ไม่มีใครกรอก
+
+แท็บ **เครื่องจักรโรงโม่** ในหน้า Maintenance ใช้ชั่วโมงเดินเครื่องจาก webweight แทนบันทึกการใช้รถของ webstock
+(ซึ่งไม่มีเลย) ตาราง `sum_production_work` สร้างใหม่ทั้งตารางหลัง sync และหลังแก้การจับคู่ใน Admin
+รถระดับโรงโม่ได้ชั่วโมงของโรงโม่ เครื่องที่จับคู่ได้เลขชั่วโมงเครื่อง (ถ้าไม่มี ใช้ชั่วโมงของโรงโม่) วันที่เกิน 24 ชม. ไม่นับ
+รถที่ยังไม่ได้จับคู่จะไม่มีชั่วโมง
+
 #### เรียกผ่าน URL (แบบระบบเดิม)
 
 `GET /update_summary_from_api/` (หรือ `/api/update_summary_from_api/`) ทำงานเหมือนคำสั่ง `sync_webstock`
@@ -142,9 +168,9 @@ Windows Task Scheduler บนเครื่อง server (Create Task):
 
 - **บนเครื่อง server เอง** เปิด URL ได้โดยไม่ต้องใส่รหัส เมื่อตั้ง `ALLOW_LOCAL_SYNC_WITHOUT_TOKEN=true`
   ใน `backend/.env` แล้ว restart Django (ค่าเริ่มต้นปิด = ต้องใส่รหัสทุกเครื่อง):
-  `curl.exe -fsS http://127.0.0.1:8001/update_summary_from_api/`
+  `curl.exe -fsS http://127.0.0.1:8003/update_summary_from_api/`
 - **จากเครื่องอื่น** ต้องตั้ง `SYNC_TOKEN` ใน `backend/.env` แล้วส่งใน header `X-Sync-Token` เท่านั้น (ไม่รับใน URL):
-  `curl.exe -fsS -H "X-Sync-Token: <SYNC_TOKEN>" http://<server>:8001/update_summary_from_api/`
+  `curl.exe -fsS -H "X-Sync-Token: <SYNC_TOKEN>" http://<server>:8003/update_summary_from_api/`
 
 คำขอที่ผ่าน reverse proxy (มี header `X-Forwarded-For`/`Forwarded`) ไม่นับเป็นเครื่อง server แม้ proxy อยู่เครื่องเดียวกัน
 ถ้าเปิดเว็บผ่าน IIS/nginx ให้ตรวจว่า proxy ส่ง `X-Forwarded-For` ทุกคำขอก่อนเปิดสวิตช์ ไม่อย่างนั้นใครก็สั่งดึงข้อมูลผ่าน proxy ได้โดยไม่ต้องมีรหัส
