@@ -709,9 +709,7 @@ class PartPricesSerializer(serializers.Serializer):
     min_change = serializers.FloatField()
     up = PartPriceSerializer(many=True)
     down = PartPriceSerializer(many=True)
-    history = PartPriceHistorySerializer(
-        many=True, help_text="ราคาเดิม/ล่าสุดของอะไหล่ที่ใช้มากที่สุด"
-    )
+    history = PartPriceHistorySerializer(many=True, help_text="ราคาเดิม/ล่าสุดของอะไหล่ที่ใช้มากที่สุด")
 
 
 class ForecastSeriesSerializer(serializers.Serializer):

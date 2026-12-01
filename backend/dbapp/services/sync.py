@@ -34,6 +34,7 @@ from .maintenance_stage import job_stage
 
 logger = logging.getLogger(__name__)
 
+
 def full_sync_start(today):
     """ปุ่ม "อัปเดต webstock" ดึงตั้งแต่ต้นปีก่อน ให้มีข้อมูลปีก่อนไว้เทียบ (แถบตัวเลขและเส้นเฉลี่ยปีก่อน)"""
     return date(today.year - 1, 1, 1)

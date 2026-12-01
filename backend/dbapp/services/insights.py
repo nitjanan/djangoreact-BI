@@ -187,7 +187,7 @@ def headline(data, noun=DEFAULT_NOUN):
         count = cars_for_share(by_car)
         if count / with_cost <= 0.3:
             title = f"ค่าซ่อม {baht(total)} · 80% มาจาก{noun}แค่ {count} จาก {with_cost} คัน"
-            why = f"ดูแล{noun}กลุ่มนี้ก่อนจะลดค่าซ่อมได้มากที่สุด (รายชื่ออยู่ใน \"{noun}ที่ต้องจับตา\")"
+            why = f'ดูแล{noun}กลุ่มนี้ก่อนจะลดค่าซ่อมได้มากที่สุด (รายชื่ออยู่ใน "{noun}ที่ต้องจับตา")'
         else:
             title = f"ค่าซ่อม {baht(total)} กระจายอยู่ใน{noun} {with_cost} คัน ไม่ได้กองอยู่ที่คันไหน"
             why = "ลดค่าซ่อมได้จากการวางแผน PM ทั้งกลุ่ม มากกว่าการไล่ดูทีละคัน"

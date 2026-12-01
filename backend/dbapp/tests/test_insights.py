@@ -187,7 +187,7 @@ def test_headline_says_whether_cost_is_concentrated():
     rows = [car(1, repair=800_000)] + [car(i, repair=20_000) for i in range(2, 12)]
     head = build_insights(dashboard(rows, monthly=(200_000,) * 5 + (0,)))["headline"]
     assert head["title"] == "ค่าซ่อม 1.00 ล้านบาท · 80% มาจากรถแค่ 1 จาก 11 คัน"
-    assert head["why"].startswith('ดูแลรถกลุ่มนี้ก่อน')
+    assert head["why"].startswith("ดูแลรถกลุ่มนี้ก่อน")
     assert head["why"].endswith("ซ่อมซ่อมเครื่องยนต์มากที่สุด 100% ของค่าซ่อม")
 
     # ทุกคันพอ ๆ กัน -> กระจาย

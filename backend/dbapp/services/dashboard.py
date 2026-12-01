@@ -689,9 +689,7 @@ def car_table_raw(car_dep_id, year, company_ids, car_type_id, months=range(1, 13
         row["work_days"] = float(item["work_days"] or 0)
 
     # %MA คิดรายเดือน เพราะชั่วโมงที่วางแผนต่างกันแต่ละเดือน/บริษัท
-    plan = (
-        plan_hours_by_month(company_ids, year, months) if car_dep_id in PLAN_MA_CAR_DEPS else {}
-    )
+    plan = plan_hours_by_month(company_ids, year, months) if car_dep_id in PLAN_MA_CAR_DEPS else {}
     for key, months_work in work_by_car_month(car_dep_id, table_filter).items():
         row = rows.get(key)
         if row is not None:
