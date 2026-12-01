@@ -133,7 +133,7 @@ export function useSyncWebweight() {
   })
 }
 
-/** ปุ่ม "อัปเดต webstock" (เฉพาะ superuser) — ดึงจาก webstock แล้วโหลด dashboard ใหม่ */
+/** ปุ่ม "อัปเดต webstock" หน้า Maintenance (เฉพาะ superuser) — ดึงจาก webstock (รวมยอด PO) แล้วโหลด Maintenance และ Mine PO Spend ใหม่ */
 export function useSyncAll() {
   const qc = useQueryClient()
   return useMutation({

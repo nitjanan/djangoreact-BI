@@ -278,7 +278,7 @@ export function HeroPanel({
               <Button
                 onClick={onSync}
                 disabled={syncing}
-                title="ค่าซ่อม น้ำมัน ชั่วโมงทำงาน ใบแจ้งซ่อม จาก webstock ตั้งแต่ต้นปีก่อน"
+                title="ค่าซ่อม น้ำมัน ชั่วโมงทำงาน ใบแจ้งซ่อม และยอด PO (หน้า Mine PO Spend) จาก webstock ตั้งแต่ต้นปีก่อน"
                 className="bg-signal text-signal-foreground hover:bg-signal/90"
               >
                 {syncing ? <Loader2 className="animate-spin" /> : <Download />}
