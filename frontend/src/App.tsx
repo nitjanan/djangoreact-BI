@@ -12,6 +12,7 @@ import { LoginPage } from '@/pages/auth/LoginPage'
 import { ResetPasswordPage } from '@/pages/auth/ResetPasswordPage'
 const DashboardPage = lazy(() => import('@/pages/dashboard/DashboardPage'))
 const CarHistoryPage = lazy(() => import('@/pages/car/CarHistoryPage'))
+const PoSpendPage = lazy(() => import('@/pages/po-spend/PoSpendPage'))
 const MillsPage = lazy(() => import('@/pages/mills/MillsPage'))
 
 const queryClient = new QueryClient({
@@ -38,6 +39,15 @@ const router = createBrowserRouter([
             element: (
               <Suspense>
                 <DashboardPage />
+              </Suspense>
+            ),
+          },
+          {
+            // ยอด PO ของแต่ละเหมือง (ข้อมูลสรุปจาก Stock): /po-spend?company=&year=
+            path: 'po-spend',
+            element: (
+              <Suspense>
+                <PoSpendPage />
               </Suspense>
             ),
           },

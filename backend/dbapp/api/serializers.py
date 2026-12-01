@@ -868,6 +868,17 @@ class SyncResultSerializer(serializers.Serializer):
     result = serializers.DictField()
 
 
+class PoSpendQuerySerializer(serializers.Serializer):
+    company = serializers.CharField(help_text='รหัสบริษัท (BaseBranchCompany.code) หรือ "ALL"')
+    year = serializers.IntegerField(required=False, min_value=2000, max_value=2100)
+    month_from = serializers.IntegerField(
+        required=False, allow_null=True, default=None, min_value=1, max_value=12
+    )
+    month_to = serializers.IntegerField(
+        required=False, allow_null=True, default=None, min_value=1, max_value=12
+    )
+
+
 # ---------------------------------------------------------------- mills (โรงโม่)
 
 

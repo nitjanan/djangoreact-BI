@@ -1,0 +1,37 @@
+# ฐานข้อมูล MySQL สำหรับ dev (ใช้แทน MySQL ใน XAMPP)
+# MySQL 8.4 LTS — Django 4.2 รองรับ MySQL 8.0 ขึ้นไป
+#
+#   docker compose --env-file backend/.env up -d      # อ่าน DB_NAME / DB_PASSWORD / DB_PORT จาก backend/.env
+#   docker compose up -d                               # ไม่มี .env: ใช้ค่าเริ่มต้นด้านล่าง
+#
+# ถ้า XAMPP MySQL เปิดอยู่ที่พอร์ตเดียวกัน ให้ปิดก่อน หรือเปลี่ยน DB_PORT
+name: stg-dashboard
+
+services:
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:-djangodashboarddb}
+      # ใช้ root ตาม .env.example — DB_PASSWORD ว่าง = root ไม่มีรหัส (เหมือน XAMPP)
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-}
+      MYSQL_ALLOW_EMPTY_PASSWORD: ${DB_ALLOW_EMPTY_PASSWORD:-yes}
+      TZ: Asia/Bangkok
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    ports:
+      # เปิดเฉพาะเครื่องนี้ ไม่ให้เครื่องอื่นในวงแลนต่อเข้ามาได้
+      - "127.0.0.1:${DB_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      # ตอน init ครั้งแรก mysqld ชั่วคราวไม่เปิด TCP จึงผ่านเมื่อพร้อมใช้งานจริงเท่านั้น
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+volumes:
+  mysql_data:

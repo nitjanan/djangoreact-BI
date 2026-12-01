@@ -1,4 +1,4 @@
-import { ChevronsUpDown, Factory, LogOut, Truck, Wrench } from 'lucide-react'
+import { ChevronsUpDown, Factory, LogOut, ReceiptText, Truck, Wrench } from 'lucide-react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router'
 
 import { useLogout } from '@/api/hooks'
@@ -34,6 +34,8 @@ import { useCurrentUser } from './RequireAuth'
 const MENU = [
   { tab: 'Maintenance', label: 'Maintenance', to: '/', icon: Wrench },
   { tab: 'Maintenance', label: 'Mills', to: '/mills', icon: Factory },
+  // ยอด PO ของเหมือง: ผู้ใช้กลุ่มเดียวกับ Maintenance
+  { tab: 'Maintenance', label: 'Mine PO Spend', to: '/po-spend', icon: ReceiptText },
 ]
 
 export function AppLayout() {

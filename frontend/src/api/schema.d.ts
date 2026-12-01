@@ -265,6 +265,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/po-spend/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description หน้า Mine PO Spend Dashboard: ยอด PO ต่อเดือนของแต่ละเหมือง (ดู services/po_spend.py) */
+        get: operations["po_spend_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sync/": {
         parameters: {
             query?: never;
@@ -2360,6 +2377,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Mills"];
+                };
+            };
+        };
+    };
+    po_spend_retrieve: {
+        parameters: {
+            query: {
+                /** @description รหัสบริษัท (BaseBranchCompany.code) หรือ "ALL" */
+                company: string;
+                month_from?: number | null;
+                month_to?: number | null;
+                year?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };

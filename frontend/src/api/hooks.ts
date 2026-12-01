@@ -138,6 +138,82 @@ export function useSyncAll() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: () => unwrap(api.POST('/api/sync/')),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['dashboard'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['dashboard'] })
+      qc.invalidateQueries({ queryKey: ['po-spend'] })
+    },
+  })
+}
+
+/** ข้อมูลหน้า Mine PO Spend (backend: dbapp/services/po_spend.py) */
+export type PoSpendType = { code: string; name: string; is_oil: boolean }
+export type PoSpendDriver = {
+  month: number
+  tag: string
+  code: string
+  amount: number
+  usual: number
+  product?: string
+  product_amount?: number
+}
+export type PoSpendBands = { cnt: number[]; val: number[] }
+export type PoSpendMine = {
+  code: string
+  name: string
+  types: Record<string, number[]>
+  litres: number[]
+  po: { oil: number[]; non: number[] }
+  bands: { oil: PoSpendBands; non: PoSpendBands }
+  machines: number[]
+  drivers: PoSpendDriver[]
+  nf_med: number
+  total: number
+}
+export type PoSpendInsight = {
+  severity: 'high' | 'medium' | 'good' | 'info'
+  title: string
+  detail: string
+  hint: string
+  mine: string | null
+  section: string | null
+}
+export type PoSpend = {
+  year: number
+  years: number[]
+  /** ช่วงเดือนที่แสดง (1-12) และเดือนล่าสุดที่มีของปีนั้น */
+  month_from: number
+  month_to: number
+  last_month: number
+  months: string[]
+  partial_month: boolean
+  types: PoSpendType[]
+  mines: PoSpendMine[]
+  market: (number | null)[]
+  insights: PoSpendInsight[]
+}
+
+export function usePoSpend(
+  company: string | null,
+  year: number | null,
+  monthFrom: number | null = null,
+  monthTo: number | null = null,
+) {
+  return useQuery({
+    queryKey: ['po-spend', company, year, monthFrom, monthTo] as const,
+    queryFn: async () =>
+      (await unwrap(
+        api.GET('/api/po-spend/', {
+          params: {
+            query: {
+              company: company!,
+              ...(year ? { year } : {}),
+              month_from: monthFrom,
+              month_to: monthTo,
+            },
+          },
+        }),
+      )) as unknown as PoSpend,
+    enabled: company !== null,
+    placeholderData: keepPreviousData,
   })
 }

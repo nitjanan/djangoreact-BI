@@ -426,6 +426,7 @@ def test_sync_summary_continues_after_failed_step(monkeypatch):
     monkeypatch.setattr(sync, "sync_car_jobs", lambda *a: True)
     monkeypatch.setattr(sync, "sync_car_last_miles", lambda *a: True)
     monkeypatch.setattr(sync, "sync_repair_docs", lambda *a: True)
+    monkeypatch.setattr(sync, "sync_po_spend", lambda *a: True)
 
     result = sync.sync_summary(None, None)
     assert result == {
@@ -438,6 +439,7 @@ def test_sync_summary_continues_after_failed_step(monkeypatch):
         "maintenance": True,
         "repair_docs": True,
         "unmatched": True,
+        "po_spend": True,
     }
 
 

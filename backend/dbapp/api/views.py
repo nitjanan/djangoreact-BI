@@ -12,6 +12,7 @@ from django.utils.decorators import method_decorator
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import status, viewsets
 from rest_framework.exceptions import NotFound, PermissionDenied
@@ -32,6 +33,7 @@ from dbapp.services.dashboard import (
 )
 from dbapp.services.external_api import WebstockNotConfigured, WebweightNotConfigured
 from dbapp.services.mills import build_mills, default_year
+from dbapp.services.po_spend import build_po_spend
 
 from . import serializers as s
 
@@ -231,6 +233,27 @@ class DashboardView(APIView):
             raise PermissionDenied("คุณไม่มีสิทธิ์ดูข้อมูลของบริษัทนี้") from exc
 
         return Response(s.DashboardSerializer(data).data)
+
+
+class PoSpendView(APIView):
+    """หน้า Mine PO Spend Dashboard: ยอด PO ต่อเดือนของแต่ละเหมือง (ดู services/po_spend.py)"""
+
+    @extend_schema(parameters=[s.PoSpendQuerySerializer], responses=OpenApiTypes.OBJECT)
+    def get(self, request):
+        query = s.PoSpendQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        params = query.validated_data
+        try:
+            data = build_po_spend(
+                request.user,
+                params["company"],
+                params.get("year"),
+                month_from=params["month_from"],
+                month_to=params["month_to"],
+            )
+        except CompanyAccessDenied as exc:
+            raise PermissionDenied("คุณไม่มีสิทธิ์ดูข้อมูลของบริษัทนี้") from exc
+        return Response(data)
 
 
 class CarHistoryView(APIView):
