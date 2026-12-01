@@ -32,6 +32,7 @@ type Metrics = CarRow | Schemas['CarTotals']
 const normalize = (s: string) => s.toLowerCase().replace(/[\s-]/g, '')
 
 const ALL_BRANDS = '__all__'
+const ALL_MODELS = '__all__'
 const ALL_TYPES = 'all'
 
 type SortValue = number | string | null | undefined
@@ -48,7 +49,8 @@ type Column = {
 const columnsFor = (fuel: Fuel): Column[] => [
   {
     label: '%MA',
-    value: (r) => `${num(r.percent_ma, 2)}%`,
+    // null = ไม่มีชั่วโมงที่โรงโม่วางแผนให้เทียบ
+    value: (r) => (r.percent_ma == null ? '-' : `${num(r.percent_ma, 2)}%`),
     raw: (r) => r.percent_ma,
   },
   {
@@ -121,7 +123,13 @@ type TextColumn = {
   sortBy: (r: CarRow) => SortValue
   cell: (r: CarRow) => string
   className?: string
+  /** ข้อความเมื่อชี้ที่ช่อง */
+  title?: (r: CarRow) => string | undefined
+  numeric?: boolean
 }
+
+const thaiDate = (iso: string) =>
+  new Date(iso).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' })
 
 const TEXT_COLUMNS: TextColumn[] = [
   { label: 'บริษัท', sortBy: (r) => r.branch_company_name, cell: (r) => r.branch_company_name },
@@ -140,6 +148,16 @@ const TEXT_COLUMNS: TextColumn[] = [
     sortBy: (r) => r.age,
     cell: (r) => (r.age == null ? '–' : String(r.age)),
     className: 'tabular-nums',
+  },
+  {
+    // จากบันทึกการใช้รถใบล่าสุด (webstock) ไม่ขึ้นกับช่วงที่เลือก · เครื่องจักรเป็นเลขชั่วโมง
+    label: 'ไมล์/ชม. ล่าสุด',
+    sortBy: (r) => r.last_mile,
+    cell: (r) => (r.last_mile == null ? '–' : num(r.last_mile, 0)),
+    title: (r) =>
+      r.last_mile_date ? `บันทึกการใช้รถวันที่ ${thaiDate(r.last_mile_date)}` : undefined,
+    className: 'text-right tabular-nums',
+    numeric: true,
   },
 ]
 
@@ -215,6 +233,9 @@ export function CarTable({
   brands,
   brand,
   onSelectBrand,
+  models,
+  model,
+  onSelectModel,
 }: {
   table: Schemas['CarTable']
   selected: CarRow | null
@@ -227,6 +248,10 @@ export function CarTable({
   brands: Schemas['BrandOption'][]
   brand: string | null
   onSelectBrand: (key: string | null) => void
+  /** รุ่น: กรองทั้งหน้า เหมือนยี่ห้อ (รายการเป็นรุ่นของยี่ห้อที่เลือก) */
+  models: Schemas['ModelOption'][]
+  model: string | null
+  onSelectModel: (key: string | null) => void
 }) {
   const noun = useNoun()
   const COLUMNS = columnsFor(useFuel())
@@ -236,6 +261,7 @@ export function CarTable({
   ])
   const [query, setQuery] = useState('')
   const brandTotal = brands.reduce((sum, b) => sum + b.count, 0)
+  const modelTotal = models.reduce((sum, m) => sum + m.count, 0)
   const [sort, setSort] = useState<Sort>(null)
   const onSort = (key: string) =>
     setSort((s) =>
@@ -250,8 +276,10 @@ export function CarTable({
     selected?.car_id === r.car_id && selected.branch_company_id === r.branch_company_id
 
   const q = normalize(query)
-  // เก็บลำดับเดิมไว้ ค้นหาแล้วยังเห็นว่าคันนี้อยู่ลำดับที่เท่าไรในตารางเต็ม
-  const rows = table.rows
+  // ลำดับเริ่มต้น = ค่าซ่อมมากไปน้อย (เท่ากันคงลำดับจาก backend)
+  // เก็บลำดับไว้ ค้นหาแล้วยังเห็นว่าคันนี้อยู่ลำดับที่เท่าไรในตารางเต็ม
+  const rows = [...table.rows]
+    .sort((a, b) => (b.repair_total ?? 0) - (a.repair_total ?? 0))
     .map((row, index) => ({ row, rank: index + 1 }))
     .filter(
       ({ row }) =>
@@ -357,6 +385,24 @@ export function CarTable({
             </SelectContent>
           </Select>
         )}
+        {(models.length > 1 || model !== null) && (
+          <Select
+            value={model ?? ALL_MODELS}
+            onValueChange={(v) => onSelectModel(v === ALL_MODELS ? null : v)}
+          >
+            <SelectTrigger className="w-full bg-card sm:w-56" aria-label="กรองตามรุ่น">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_MODELS}>ทุกรุ่น ({modelTotal})</SelectItem>
+              {models.map((m) => (
+                <SelectItem key={m.key} value={m.key}>
+                  {m.label} ({m.count})
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
         {filtering && (
           <span className="text-sm text-muted-foreground" aria-live="polite">
             พบ {rows.length} จาก {table.rows.length} คัน
@@ -385,7 +431,7 @@ export function CarTable({
                 <button
                   type="button"
                   onClick={() => setSort(null)}
-                  title="กลับไปเรียงตามลำดับเดิม"
+                  title="กลับไปเรียงตามค่าซ่อมมากไปน้อย"
                   className={cn(
                     'rounded font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring',
                     !sort && 'text-foreground',
@@ -395,7 +441,13 @@ export function CarTable({
                 </button>
               </TableHead>
               {TEXT_COLUMNS.map((c) => (
-                <SortHead key={c.label} label={c.label} sort={sort} onSort={onSort} />
+                <SortHead
+                  key={c.label}
+                  label={c.label}
+                  sort={sort}
+                  numeric={c.numeric}
+                  onSort={onSort}
+                />
               ))}
               {COLUMNS.map((c) => (
                 <SortHead
@@ -441,7 +493,7 @@ export function CarTable({
               >
                 <TableCell className="text-muted-foreground tabular-nums">{rank}</TableCell>
                 {TEXT_COLUMNS.map((c) => (
-                  <TableCell key={c.label} className={c.className}>
+                  <TableCell key={c.label} className={c.className} title={c.title?.(row)}>
                     {c.cell(row)}
                   </TableCell>
                 ))}

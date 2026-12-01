@@ -19,6 +19,7 @@ export function ChartCard({
   empty,
   className,
   actions,
+  aside,
   children,
 }: {
   title: string
@@ -34,6 +35,8 @@ export function ChartCard({
   className?: string
   /** ปุ่มเพิ่มเติมที่หัวกราฟ เช่น ปุ่มสลับมุมมอง */
   actions?: ReactNode
+  /** แผงข้างกราฟ (จอแคบอยู่ใต้กราฟ) เช่น พบ / ควรทำ / วัดผล */
+  aside?: ReactNode
   children: ReactNode
 }) {
   const noun = useNoun()
@@ -42,8 +45,10 @@ export function ChartCard({
   const helpId = useId()
 
   return (
-    <figure className={cn('m-0 flex min-w-0 flex-col rounded-xl border bg-card', className)}>
-      <figcaption className="flex items-start justify-between gap-3 px-4 pt-4">
+    // @container: แผงข้างกราฟวางข้าง ๆ เมื่อการ์ดกว้างพอ (ไม่ใช่ตามความกว้างจอ) การ์ดครึ่งจอจึงวางไว้ใต้กราฟ
+    <figure className={cn('@container m-0 flex min-w-0 flex-col rounded-xl border bg-card', className)}>
+      {/* flex-wrap: จอแคบปุ่มที่หัวกราฟลงไปบรรทัดใหม่ ไม่ดันการ์ดเกินจอ */}
+      <figcaption className="flex flex-wrap items-start justify-between gap-3 px-4 pt-4">
         <div className="min-w-0">
           <h3 className="font-sans text-base font-semibold">{title}</h3>
           {unit && <p className="text-sm text-muted-foreground">หน่วย: {unit}</p>}
@@ -65,7 +70,7 @@ export function ChartCard({
             </button>
           )}
         </div>
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
         {actions}
         {rows && !empty && (
           <Button
@@ -97,14 +102,21 @@ export function ChartCard({
           </ul>
         </div>
       )}
-      <div className="min-w-0 px-2 pb-2">
-        {empty ? (
-          <div className="flex h-56 flex-col items-center justify-center gap-1 text-center text-sm text-muted-foreground">
-            <span className="font-medium text-foreground">ยังไม่มีข้อมูลในช่วงนี้</span>
-            ลองเปลี่ยนแผนก ประเภท{noun} หรือบริษัท
-          </div>
-        ) : (
-          children
+      <div className={cn('min-w-0', aside && !empty && 'grid @4xl:grid-cols-[minmax(0,1fr)_240px]')}>
+        <div className="min-w-0 px-2 pb-2">
+          {empty ? (
+            <div className="flex h-56 flex-col items-center justify-center gap-1 text-center text-sm text-muted-foreground">
+              <span className="font-medium text-foreground">ยังไม่มีข้อมูลในช่วงนี้</span>
+              ลองเปลี่ยนแผนก ประเภท{noun} หรือบริษัท
+            </div>
+          ) : (
+            children
+          )}
+        </div>
+        {aside && !empty && (
+          <aside className="mx-4 mb-4 border-t pt-3 @4xl:mx-0 @4xl:mt-2 @4xl:mr-4 @4xl:border-t-0 @4xl:border-l @4xl:pt-0 @4xl:pl-4">
+            {aside}
+          </aside>
         )}
       </div>
     </figure>

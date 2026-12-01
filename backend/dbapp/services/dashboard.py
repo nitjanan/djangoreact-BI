@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import operator
 import re
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime
 from functools import reduce
 
-from django.db.models import Case, Count, F, FloatField, Max, Q, Sum, Value, When
+from django.db.models import Avg, Case, Count, F, FloatField, Max, Q, Sum, Value, When
 from django.db.models.expressions import ExpressionWrapper
 from django.db.models.functions import Coalesce
 
@@ -27,6 +28,8 @@ from dbapp.models import (
     SummaryCarJob,
     SummaryMaintenance,
     SummaryOil,
+    SummaryProduction,
+    SummaryProductionWork,
     SummaryRepair,
     SummaryRepairDoc,
     SummaryUnmatched,
@@ -147,6 +150,8 @@ def cal_mean(values):
 # แผนกที่ชั่วโมงทำงานมาจากเวลางานในบันทึกการใช้รถ (SummaryCarJob) แทนหน้าปัดชั่วโมง
 # เลขไมล์ของแผนกเหล่านี้เป็น กม. จึงเทียบน้ำมันเป็น ลิตร/กม. (id ตรงกับ webstock)
 JOB_HOURS_CAR_DEPS = {1, 2}  # 1 = ยานพาหนะ, 2 = รถบรรทุก
+# เครื่องจักรโรงโม่ไม่มีบันทึกการใช้รถใน webstock: ชั่วโมงเดินเครื่องมาจาก webweight (SummaryProductionWork)
+MILL_CAR_DEP = 5
 
 
 def work_source(car_dep_id):
@@ -177,6 +182,8 @@ def summary_work(car_dep_id, /, **filters):
     แผนกที่ใช้หน้าปัดชั่วโมงตัดเดือนที่เป็นไปไม่ได้ออก
     รถบรรทุก/ยานพาหนะใช้ SummaryWork แค่นับวันทำงาน (ชั่วโมงมาจากงาน) จึงไม่ตัด
     """
+    if car_dep_id == MILL_CAR_DEP:
+        return SummaryProductionWork.objects.filter(**filters).annotate(hours=F("run_hours"))
     rows = SummaryWork.objects.filter(**filters).annotate(
         hours=Coalesce("meter_hours", "sum_diff_mile")
     )
@@ -191,9 +198,54 @@ def work_rows(car_dep_id, /, **filters):
     return model.objects.filter(**filters), field
 
 
+# แผนกที่ %MA เทียบกับชั่วโมงที่โรงโม่วางแผน (plan_time ของ webweight) แทนชั่วโมงคงที่
+# รถบรรทุก, เครื่องจักรกลหนัก, เครื่องจักรโรงโม่, รถเจาะ
+# รถขนส่งร้อยเกาะ (แผนก 4) ไม่อยู่ในนี้: ชั่วโมงจากเลขไมล์ในบันทึกการใช้รถ (SummaryWork) เทียบ 8 ชม./วัน
+PLAN_MA_CAR_DEPS = {2, 3, MILL_CAR_DEP, 6}
+
+
+def plan_hours_by_month(company_ids, year, months):
+    """ชั่วโมงที่โรงโม่วางแผนต่อวัน {(บริษัท, เดือน): ชม.}
+
+    = plan_hours เฉลี่ยทุกวันผลิตของทุกโรงโม่ในบริษัทนั้น (line 1) ในเดือนนั้น
+    บริษัท/เดือนที่ไม่มีข้อมูลผลิต (หรือโรงโม่ยังไม่ได้เลือกบริษัทใน Admin) ไม่มีค่า -> ไม่คิด %MA
+    """
+    rows = (
+        SummaryProduction.objects.filter(
+            line=1,
+            plan_hours__gt=0,
+            site__branch_company_id__in=company_ids,
+            **period_filter(year, months),
+        )
+        .values("site__branch_company_id", "month")
+        .annotate(plan=Avg("plan_hours"))
+    )
+    return {(r["site__branch_company_id"], int(r["month"])): float(r["plan"]) for r in rows}
+
+
+def ma_hours_and_capacity(car_dep_id, months_work, plan):
+    """(ชั่วโมงที่นับ, ชั่วโมงเต็ม) ของ %MA จากชั่วโมง/วันทำงานรายเดือน
+
+    months_work: [(บริษัท, เดือน, ชั่วโมง, วัน)]
+    แผนกใน PLAN_MA_CAR_DEPS: ชั่วโมงเต็ม = วัน x ชม. ที่โรงโม่ของบริษัทวางแผนเดือนนั้น
+    เดือนที่ไม่มีแผน ไม่นับทั้งชั่วโมงและวัน · แผนกอื่นใช้ชั่วโมงมาตรฐานคงที่
+    """
+    hours = capacity = 0.0
+    fixed = hours_per_day_by_car_dep(car_dep_id)
+    for branch, month, h, days in months_work:
+        per_day = plan.get((branch, int(month))) if car_dep_id in PLAN_MA_CAR_DEPS else fixed
+        if not per_day or not days:
+            continue
+        hours += h
+        capacity += days * per_day
+    return hours, capacity
+
+
 def hours_per_day_by_car_dep(car_dep):
     # ชั่วโมงทำงานมาตรฐานต่อวันของแต่ละแผนก (🔧 ปรับตามจริง)
     if str(car_dep) == "3":  # เครื่องจักรกลหนัก
+        return 10
+    if str(car_dep) == str(MILL_CAR_DEP):  # โรงโม่: แผนเฉลี่ยประมาณ 9-10 ชม./วัน (webweight)
         return 10
     return 8
 
@@ -431,10 +483,45 @@ def brand_options(raw_rows, merge_companies=False):
     return sorted(result, key=lambda o: (o["key"] == NO_BRAND, -o["count"], o["label"]))
 
 
-def brand_car_ids(car_dep_id, brand):
-    """id ของรถในแผนกที่เป็นยี่ห้อนี้ (กรองทั้งหน้า รวมใบแจ้งซ่อมที่ยังค้างนอกช่วงปี)"""
-    cars = BaseCar.objects.filter(car_dep_id=car_dep_id).values_list("id", "brand")
-    return [car_id for car_id, car_brand in cars if brand_key(car_brand) == brand]
+NO_MODEL = "__none__"
+
+
+def model_key(model):
+    """รุ่น: กรอกต่างกันแค่ช่องว่าง/ขีด/ตัวพิมพ์ ถือเป็นรุ่นเดียวกัน (เช่น "D - Max" = "D-MAX")"""
+    return re.sub(r"[\W_]+", "", (model or "").upper()) or NO_MODEL
+
+
+def model_options(raw_rows, merge_companies=False, with_brand=False):
+    """รุ่นในตารางรถ (หลังกรองยี่ห้อแล้ว) เรียงตามจำนวนคัน ไม่ระบุรุ่นอยู่ท้าย
+
+    with_brand: ยังไม่ได้เลือกยี่ห้อ ใส่ยี่ห้อหน้าชื่อรุ่นให้แยกออก
+    """
+    options = {}
+    for r in raw_rows:
+        key = model_key(r["car_model"])
+        model = (r["car_model"] or "").strip()
+        brand = (r["brand"] or "").strip()
+        # ชื่อรุ่นที่ขึ้นต้นด้วยยี่ห้ออยู่แล้ว (เช่น "FORD RANGER") ไม่ใส่ยี่ห้อซ้ำ
+        prefix = with_brand and brand and not model.upper().startswith(brand.upper())
+        label = (f"{brand} {model}" if prefix else model) if model else "ไม่ระบุรุ่น"
+        item = options.setdefault(key, {"key": key, "label": label, "cars": set()})
+        item["cars"].add(r["car_id"] if merge_companies else (r["car_id"], r["branch_company_id"]))
+    result = [
+        {"key": o["key"], "label": o["label"], "count": len(o["cars"])} for o in options.values()
+    ]
+    return sorted(result, key=lambda o: (o["key"] == NO_MODEL, -o["count"], o["label"]))
+
+
+def matches_car(row_brand, row_model, brand, model):
+    return (brand is None or brand_key(row_brand) == brand) and (
+        model is None or model_key(row_model) == model
+    )
+
+
+def brand_car_ids(car_dep_id, brand, model=None):
+    """id ของรถในแผนกที่เป็นยี่ห้อ/รุ่นนี้ (กรองทั้งหน้า รวมใบแจ้งซ่อมที่ยังค้างนอกช่วงปี)"""
+    cars = BaseCar.objects.filter(car_dep_id=car_dep_id).values_list("id", "brand", "car_model")
+    return [i for i, b, m in cars if matches_car(b, m, brand, model)]
 
 
 def merges_companies(company_code, car_dep_id, company_ids):
@@ -449,9 +536,36 @@ def merges_companies(company_code, car_dep_id, company_ids):
 # ค่าดิบที่บวกกันได้ (ค่าอัตราส่วนคำนวณใหม่หลังรวม)
 _RAW_SUMS = (
     "repair_total", "oil_total", "km_total", "km_liters",
-    "work_total", "work_days", "failure_count",
+    "work_total", "work_days", "failure_count", "ma_hours", "ma_capacity",
 )  # fmt: skip
-_RAW_ONLY = ("work_days", "durations", "spans")
+_RAW_ONLY = ("work_days", "durations", "spans", "ma_hours", "ma_capacity")
+
+
+def work_by_car_month(car_dep_id, filters):
+    """ชั่วโมงและวันทำงานรายเดือน {(รถ, บริษัท): [(บริษัท, เดือน, ชั่วโมง, วัน)]}
+
+    วันมาจาก summary_work เสมอ ชั่วโมงของรถบรรทุก/ยานพาหนะมาจากเวลางาน (SummaryCarJob)
+    """
+    keys = ("car_id", "branch_company_id", "month")
+    cells = defaultdict(lambda: [0.0, 0.0])
+    from_jobs = work_source(car_dep_id)[0] is SummaryCarJob
+    for item in (
+        summary_work(car_dep_id, **filters)
+        .values(*keys)
+        .annotate(h=Sum("hours"), d=Sum("count_diff_time"))
+    ):
+        cell = cells[tuple(item[k] for k in keys)]
+        cell[1] = float(item["d"] or 0)
+        if not from_jobs:
+            cell[0] = float(item["h"] or 0)
+    if from_jobs:
+        for item in SummaryCarJob.objects.filter(**filters).values(*keys).annotate(h=Sum("hours")):
+            cells[tuple(item[k] for k in keys)][0] = float(item["h"] or 0)
+
+    result = defaultdict(list)
+    for (car, branch, month), (h, d) in cells.items():
+        result[(car, branch)].append((branch, month, h, d))
+    return result
 
 
 def car_table_raw(car_dep_id, year, company_ids, car_type_id, months=range(1, 13)):
@@ -475,6 +589,8 @@ def car_table_raw(car_dep_id, year, company_ids, car_type_id, months=range(1, 13
         "car__start_year",
         "car__brand",
         "car__car_model",
+        "car__last_mile",
+        "car__last_mile_date",
         "car__car_type_id",
         "car__car_type__name",
         "branch_company_id",
@@ -495,6 +611,12 @@ def car_table_raw(car_dep_id, year, company_ids, car_type_id, months=range(1, 13
                 "brand": item.get("car__brand"),
                 "car_model": item.get("car__car_model"),
                 "age": car_age(item.get("car__start_year"), year),
+                "last_mile": (
+                    float(item["car__last_mile"])
+                    if item.get("car__last_mile") is not None
+                    else None
+                ),
+                "last_mile_date": item.get("car__last_mile_date"),
                 "car_type_id": item.get("car__car_type_id"),
                 "car_type_name": item.get("car__car_type__name"),
                 "repair_total": 0.0,
@@ -503,6 +625,8 @@ def car_table_raw(car_dep_id, year, company_ids, car_type_id, months=range(1, 13
                 "km_liters": 0.0,
                 "work_total": 0.0,
                 "work_days": 0.0,
+                "ma_hours": 0.0,
+                "ma_capacity": 0.0,
                 "failure_count": 0,
                 "durations": [],
                 "spans": [],
@@ -564,6 +688,15 @@ def car_table_raw(car_dep_id, year, company_ids, car_type_id, months=range(1, 13
         row["work_total"] = float(item["work_total"] or 0)
         row["work_days"] = float(item["work_days"] or 0)
 
+    # %MA คิดรายเดือน เพราะชั่วโมงที่วางแผนต่างกันแต่ละเดือน/บริษัท
+    plan = plan_hours_by_month(company_ids, year, months) if car_dep_id in PLAN_MA_CAR_DEPS else {}
+    for key, months_work in work_by_car_month(car_dep_id, table_filter).items():
+        row = rows.get(key)
+        if row is not None:
+            row["ma_hours"], row["ma_capacity"] = ma_hours_and_capacity(
+                car_dep_id, months_work, plan
+            )
+
     # ใบแจ้งซ่อมประเภท "ซ่อม" ต่อคัน -> MTBF / MTTR
     for item in SummaryMaintenance.objects.filter(**table_filter, ma_type=MA_TYPE_BREAKDOWN).values(
         *group_fields, "reported_at", "finished_at"
@@ -580,6 +713,15 @@ def car_table_raw(car_dep_id, year, company_ids, car_type_id, months=range(1, 13
     for item in doc_repair_events(table_filter, doc_fields):
         if not item["is_pm"]:
             ensure_row(item)["failure_count"] += 1
+
+    # เครื่องจักรโรงโม่ไม่มีบันทึกการใช้รถ: เลขชั่วโมงล่าสุดมาจากข้อมูลผลิต webweight
+    if car_dep_id == MILL_CAR_DEP:
+        from dbapp.services.sync_production import machine_last_miles
+
+        miles = machine_last_miles()
+        for row in rows.values():
+            if row["car_id"] in miles:
+                row["last_mile"], row["last_mile_date"] = miles[row["car_id"]]
 
     return list(rows.values())
 
@@ -612,17 +754,15 @@ def finish_car_table(raw_rows, car_dep_id, merge_companies=False):
     """ยอดดิบ -> แถวตารางรถ (ค่าอัตราส่วน MTBF/MTTR) + แถวรวม (ไม่แก้ raw_rows)"""
     if merge_companies:
         raw_rows = merge_company_rows(raw_rows)
-    hours_per_day = hours_per_day_by_car_dep(car_dep_id)
     all_durations = [h for r in raw_rows for h in r["durations"]]
     table_rows = []
     for raw in raw_rows:
         row = {k: v for k, v in raw.items() if k not in _RAW_ONLY}
         work_total = row["work_total"]
         work_days = raw["work_days"]
+        # None = ไม่มีชั่วโมงที่วางแผนให้เทียบ (ดู ma_hours_and_capacity)
         row["percent_ma"] = (
-            work_total / (work_days * hours_per_day) * 100
-            if work_days > 0 and hours_per_day > 0
-            else 0.0
+            raw["ma_hours"] / raw["ma_capacity"] * 100 if raw["ma_capacity"] > 0 else None
         )
         row["avg_work_per_day"] = work_total / work_days if work_days > 0 else 0.0
         row["fuel_rate"] = row["oil_total"] / work_total if work_total > 0 else 0.0
@@ -640,20 +780,29 @@ def finish_car_table(raw_rows, car_dep_id, merge_companies=False):
     km_liters_sum = sum(r.pop("km_liters", 0.0) for r in table_rows)
     repair_sum = sum(r["repair_total"] for r in table_rows)
     failure_sum = sum(r["failure_count"] for r in table_rows)
+    # เครื่องจักรโรงโม่: มีชั่วโมงเฉพาะรถที่จับคู่กับ webweight ต้นทุน/ชม. และ ลิตร/ชม. จึงคิดเฉพาะรถที่มีชั่วโมง
+    # ไม่งั้นค่าซ่อม/น้ำมันของรถที่ไม่มีชั่วโมงถูกหารด้วยชั่วโมงของคันอื่น (แผนกอื่นคิดแบบเดิม)
+    hours_only = car_dep_id == MILL_CAR_DEP
+    rated = [r for r in table_rows if r["work_total"] > 0] if hours_only else table_rows
+    rated_repair = sum(r["repair_total"] for r in rated)
+    rated_oil = sum(r["oil_total"] for r in rated)
 
     totals = {
-        "percent_ma": cal_mean([r["percent_ma"] for r in table_rows if r["percent_ma"] > 0]) or 0,
+        "percent_ma": cal_mean([r["percent_ma"] for r in table_rows if r["percent_ma"]]) or 0,
         "avg_work_per_day": cal_mean(
             [r["avg_work_per_day"] for r in table_rows if r["avg_work_per_day"] > 0]
         )
         or 0,
         "work_total": work_sum,
         "oil_total": oil_sum,
-        "fuel_rate": oil_sum / work_sum if work_sum > 0 else 0,
+        "fuel_rate": rated_oil / work_sum if work_sum > 0 else 0,
         "km_total": km_sum,
         "liter_per_km": km_liters_sum / km_sum if km_sum > 0 else 0,
         "repair_total": repair_sum,
-        "repair_cost_per_hr": repair_sum / work_sum if work_sum > 0 else 0,
+        "repair_cost_per_hr": rated_repair / work_sum if work_sum > 0 else 0,
+        "hours_only": hours_only,
+        "rated_cars": len(rated),
+        "rated_repair_total": rated_repair,
         "failure_count": failure_sum,
         "mtbf": cal_mtbf(work_sum, failure_sum),
         "mttr": cal_mean(all_durations),
@@ -670,10 +819,11 @@ def build_car_table(
     months=range(1, 13),
     merge_companies=False,
     brand=None,
+    model=None,
 ):
     raw_rows = car_table_raw(car_dep_id, year, company_ids, car_type_id, months)
-    if brand is not None:
-        raw_rows = [r for r in raw_rows if brand_key(r["brand"]) == brand]
+    if brand is not None or model is not None:
+        raw_rows = [r for r in raw_rows if matches_car(r["brand"], r["car_model"], brand, model)]
     return finish_car_table(raw_rows, car_dep_id, merge_companies)
 
 
@@ -699,7 +849,7 @@ def build_branch_compare(car_rows):
         b["work_total"] += r["work_total"]
         b["failure_count"] += r["failure_count"]
         b["downtime_hours"] += r["downtime_hours"]
-        if r["percent_ma"] > 0:
+        if r["percent_ma"]:
             b["_ma"].append(r["percent_ma"])
 
     result = []
@@ -723,6 +873,7 @@ class DashboardFilters:
     car_dep: int = 1
     car_type: int | None = None  # None = ทุกชนิด
     brand: str | None = None  # brand_key, None = ทุกยี่ห้อ
+    model: str | None = None  # model_key, None = ทุกรุ่น
     car_id: int | None = None
     branch_company_id: str | None = None
     month_from: int | None = None  # None = เดือนแรกของปี
@@ -832,6 +983,7 @@ def build_compare(
     include_unmatched,
     merge_companies=False,
     brand=None,
+    model=None,
 ):
     """ตัวเลขช่วงเดียวกันของปีก่อน (เดือนเดียวกัน) ไว้เทียบกับแผงหัวและแถบตัวเลขสรุป
 
@@ -839,7 +991,7 @@ def build_compare(
     """
     year = filters.year - 1
     _, totals = build_car_table(
-        car_dep_id, year, company_ids, car_type, months, merge_companies, brand
+        car_dep_id, year, company_ids, car_type, months, merge_companies, brand, model
     )
     has_data = bool(totals["repair_total"] or totals["work_total"] or totals["failure_count"])
     repair_total = totals["repair_total"]
@@ -852,6 +1004,32 @@ def build_compare(
         "has_data": has_data,
         "repair_total": repair_total,
         "totals": totals if has_data else None,
+    }
+
+
+def monthly_avg(car_dep_id, chart_filter):
+    """ค่าเฉลี่ยต่อเดือนของกราฟรายเดือน (ค่าซ่อม, ลิตร, ชั่วโมงทำงาน) ตามตัวกรองของกราฟ
+
+    เฉลี่ยเฉพาะเดือนที่มีข้อมูล (เหมือนเส้นเฉลี่ยของปีที่เลือก) ไม่มีข้อมูลเลย = None
+    """
+
+    def avg(rows):
+        values = [float(v or 0) for v in rows]
+        values = [v for v in values if v]
+        return sum(values) / len(values) if values else None
+
+    def by_month(queryset, field):
+        return queryset.values("month").annotate(v=Sum(field)).values_list("v", flat=True)
+
+    work = (
+        SummaryCarJob.objects.filter(**chart_filter)
+        if work_source(car_dep_id)[0] is SummaryCarJob
+        else summary_work(car_dep_id, **chart_filter)
+    )
+    return {
+        "repair": avg(by_month(SummaryRepair.objects.filter(**chart_filter), "amount")),
+        "oil": avg(by_month(SummaryOil.objects.filter(**chart_filter), "sum_liter")),
+        "work": avg(by_month(work, "hours")),
     }
 
 
@@ -896,6 +1074,13 @@ def build_dashboard(user, filters: DashboardFilters, today=None, now=None):
     if brand is not None:
         raw_rows = [r for r in raw_rows if brand_key(r["brand"]) == brand]
 
+    # รุ่น: เลือกได้จากรุ่นของยี่ห้อที่เลือก (รุ่นที่ไม่มีในตัวกรองนี้ -> ทุกรุ่น)
+    models = model_options(raw_rows, merge, with_brand=brand is None)
+    model = filters.model if filters.model in {m["key"] for m in models} else None
+    if model is not None:
+        raw_rows = [r for r in raw_rows if model_key(r["car_model"]) == model]
+    narrowed = brand is not None or model is not None
+
     # แถวละรถ + บริษัท (ใช้เทียบสาขา)
     company_rows, company_totals = finish_car_table(raw_rows, car_dep_id)
     car_rows, car_totals = (
@@ -928,7 +1113,7 @@ def build_dashboard(user, filters: DashboardFilters, today=None, now=None):
     base_filter = {"car_dep_id": car_dep_id, **period_filter(filters.year, months)}
     if car_type is not None:
         base_filter["car__car_type_id"] = car_type
-    brand_filter = {"car_id__in": brand_car_ids(car_dep_id, brand)} if brand is not None else {}
+    brand_filter = {"car_id__in": brand_car_ids(car_dep_id, brand, model)} if narrowed else {}
     base_filter.update(brand_filter)
     if selected_car:
         base_filter["car_id"] = filters.car_id
@@ -1024,18 +1209,29 @@ def build_dashboard(user, filters: DashboardFilters, today=None, now=None):
             )  # fmt: skip
         work_by_month.sort(key=lambda i: int(i["month"]))
 
+    # %MA รายเดือน: เทียบชั่วโมงที่วางแผนของแต่ละบริษัทในเดือนนั้น (แผนกอื่นใช้ชั่วโมงมาตรฐาน)
+    plan = (
+        plan_hours_by_month(
+            base_filter.get("branch_company_id__in", company_ids),
+            filters.year,
+            months,
+        )
+        if car_dep_id in PLAN_MA_CAR_DEPS
+        else {}
+    )
+    ma_by_month = defaultdict(list)
+    for months_work in work_by_car_month(car_dep_id, base_filter).values():
+        for cell in months_work:
+            ma_by_month[int(cell[1])].append(cell)
+
     work_hours, work_percent = [], []
     for item in work_by_month:
         total_mile = float(item["total_mile"] or 0)
-        total_time = float(item["total_time"] or 0)
-        hours_per_day = hours_per_day_by_car_dep(item["car_dep"])
-        percent = (
-            total_mile / (total_time * hours_per_day) * 100
-            if total_time > 0 and hours_per_day > 0
-            else 0
+        hours, capacity = ma_hours_and_capacity(
+            car_dep_id, ma_by_month.get(int(item["month"]), []), plan
         )
         work_hours.append(round(total_mile, 2))
-        work_percent.append(round(percent, 2))
+        work_percent.append(round(hours / capacity * 100, 2) if capacity > 0 else 0)
 
     # แท็บอื่นๆ (ไม่ได้เลือกคันเดียว): รวมค่าซ่อมที่จับคู่กับรถไม่ได้ในยอดรายเดือนด้วย
     # (ยอดในตารางรถยังเป็นของรถจริงเท่านั้น หน้าเว็บบวกยอดรวมเองที่แผงหัว)
@@ -1043,7 +1239,7 @@ def build_dashboard(user, filters: DashboardFilters, today=None, now=None):
     if is_other and not selected_car:
         unmatched = build_unmatched(filters.year, company_ids, months)
         by_month = merge_unmatched_months(
-            by_month, filters.year, company_ids, car_type is not None or brand is not None, months
+            by_month, filters.year, company_ids, car_type is not None or narrowed, months
         )
 
     repair_by_month = {int(i["month"]): float(i["amount_sum"] or 0) for i in by_month}
@@ -1065,11 +1261,13 @@ def build_dashboard(user, filters: DashboardFilters, today=None, now=None):
             "years": available_years(company_ids, filters.year, today),
             "car_type": car_type,
             "brand": brand,
+            "model": model,
             "car_id": filters.car_id,
             "branch_company_id": filters.branch_company_id,
         },
         "car_types": [{"id": ct.id, "name": ct.name} for ct in car_types],
         "brands": brands,
+        "models": models,
         "selected_car": selected_car,
         "car_table": {"rows": car_rows, "totals": car_totals},
         "charts": {
@@ -1140,9 +1338,10 @@ def build_dashboard(user, filters: DashboardFilters, today=None, now=None):
             company_ids,
             car_type,
             months,
-            include_unmatched=is_other and not selected_car and brand is None,
+            include_unmatched=is_other and not selected_car and not narrowed,
             merge_companies=merge,
             brand=brand,
+            model=model,
         ),
     }
     # รถทั้งตาราง (ไม่กรองคันเดียว) เพื่อเทียบค่ากลางเหมือนตารางรถ
@@ -1155,6 +1354,10 @@ def build_dashboard(user, filters: DashboardFilters, today=None, now=None):
         table_filter["car__car_type_id"] = car_type
     table_filter.update(brand_filter)
     # เทียบสาขา: เฉพาะตอนดูหลายบริษัทและไม่ได้เลือกคันเดียว
+    # เส้นเฉลี่ยปีก่อนบนกราฟรายเดือน: ตัวกรองเดียวกับกราฟ (รวมรถที่เลือก) แต่เป็นปีก่อน
+    result["compare"]["monthly_avg"] = monthly_avg(
+        car_dep_id, {**base_filter, "year": filters.year - 1}
+    )
     result["branch_compare"] = (
         build_branch_compare(company_rows) if len(company_ids) > 1 and not selected_car else []
     )
@@ -1182,7 +1385,11 @@ def build_dashboard(user, filters: DashboardFilters, today=None, now=None):
         today,
     )
     result["downtime"] = build_downtime(base_filter, filters.year, months, now=now)
-    result["part_prices"] = build_part_prices(base_filter, filters.year, months)
+    parts = result["parts"]
+    top_codes = {p["stkcod"] for p in parts["top"]} | {
+        p["stkcod"] for t in parts["by_type"] for p in t["top"]
+    }
+    result["part_prices"] = build_part_prices(base_filter, filters.year, months, top_codes)
     result["insights"] = build_insights(
         result,
         partial_last_month=partial_last_month,

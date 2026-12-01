@@ -31,6 +31,13 @@ const MONTHS_LONG = [
 
 export type MonthRange = { from: number; to: number };
 
+const THIS_YEAR = new Date().getFullYear();
+const THIS_MONTH = new Date().getMonth() + 1;
+
+/** เดือนล่าสุดที่เลือกได้ของปีนั้น (ปีปัจจุบันมีข้อมูลถึงเดือนนี้) */
+export const lastMonthOf = (year: number) =>
+  year >= THIS_YEAR ? THIS_MONTH : 12;
+
 export type PeriodOption = MonthRange & {
   key: string;
   label: string;

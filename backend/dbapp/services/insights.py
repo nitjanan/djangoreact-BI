@@ -7,8 +7,9 @@
 แทนค่าเฉลี่ย เพื่อไม่ให้รถคันที่ค่าสูงผิดปกติดึงเกณฑ์ขึ้นไปเอง
 บนหน้าเว็บเรียกค่ากลางว่า "<แผนก>ส่วนใหญ่" เช่น "รถบรรทุกส่วนใหญ่" ให้ผู้ใช้ทั่วไปเข้าใจได้ทันที
 
-การ์ดแต่ละใบ: หัวข้อ (เกิดอะไรขึ้น) + ตัวเลขเทียบ 2 ค่า (compare) + รถที่เกี่ยวข้อง (cars)
-+ สิ่งที่ควรทำ (hint) — detail เป็นข้อความสรุปสั้น ๆ ของการ์ดทั้งใบ
+เรียงแบบพีระมิดกลับหัว: headline (ประโยคเดียว + ทำไมสำคัญ) → ตัวเลขสรุป → การ์ด
+การ์ดแต่ละใบ: หัวข้อ (ข้อสรุป) + พบ (detail) + ควรทำ (hint) + วัดผล (measure)
++ ตัวเลขเทียบ 2 ค่า (compare) + รถที่เกี่ยวข้อง (cars)
 """
 
 from statistics import mean, median, pstdev
@@ -115,7 +116,9 @@ def item(
     cars=(),
     points=(),
     hint="",
+    measure="",
     chart=None,
+    stat="",
 ):
     return {
         "severity": severity,
@@ -129,6 +132,10 @@ def item(
         "cars": list(cars),
         "points": list(points),
         "hint": hint,
+        # วัดผลด้วยอะไร หลังทำตาม hint (ว่าง = ไม่ต้องติดตาม)
+        "measure": measure,
+        # ตัวเลขสั้น ๆ ที่เป็นหัวใจของเรื่อง เช่น "2.2×", "+25%" (ว่าง = ไม่มี)
+        "stat": stat,
         # กราฟที่เกี่ยวข้อง: กด hint แล้วเลื่อนไปที่กราฟนั้น (None = ไม่มีลิงก์)
         "chart": chart,
     }
@@ -157,6 +164,43 @@ def fact(label, value, note="", *, share=None, tone=None):
     return {"label": label, "value": value, "note": note, "share": share, "tone": tone}
 
 
+def cars_for_share(by_car, share=0.8):
+    """รถกี่คัน (เรียงค่าซ่อมมากไปน้อย) ที่รวมกันได้ share ของค่าซ่อมทั้งหมด"""
+    running, count = 0.0, 0
+    for v in sorted(by_car["series"], reverse=True):
+        running += v
+        count += 1
+        if running >= by_car["total"] * share:
+            break
+    return count
+
+
+def headline(data, noun=DEFAULT_NOUN):
+    """ประโยคเดียวบนสุดของสรุป: ค่าซ่อมกองอยู่ที่รถไม่กี่คัน หรือกระจายทั้งกลุ่ม"""
+    charts = data["charts"]
+    total = sum(charts["repair_by_month"]["series"])
+    if total <= 0:
+        return None
+    by_car = charts["repair_by_car"]
+    with_cost = len(by_car["series"])
+    if by_car["total"] > 0 and with_cost >= MIN_CARS_TO_COMPARE:
+        count = cars_for_share(by_car)
+        if count / with_cost <= 0.3:
+            title = f"ค่าซ่อม {baht(total)} · 80% มาจาก{noun}แค่ {count} จาก {with_cost} คัน"
+            why = f'ดูแล{noun}กลุ่มนี้ก่อนจะลดค่าซ่อมได้มากที่สุด (รายชื่ออยู่ใน "{noun}ที่ต้องจับตา")'
+        else:
+            title = f"ค่าซ่อม {baht(total)} กระจายอยู่ใน{noun} {with_cost} คัน ไม่ได้กองอยู่ที่คันไหน"
+            why = "ลดค่าซ่อมได้จากการวางแผน PM ทั้งกลุ่ม มากกว่าการไล่ดูทีละคัน"
+    else:
+        title, why = f"ค่าซ่อมรวม {baht(total)}", ""
+    by_type = charts["repair_by_type"]
+    if by_type["total"] > 0 and by_type["series"]:
+        share = by_type["series"][0] / by_type["total"] * 100
+        top = f"ซ่อม{by_type['labels'][0]}มากที่สุด {share:.0f}% ของค่าซ่อม"
+        why = f"{why} · {top}" if why else top
+    return {"title": title, "why": why}
+
+
 def overview(data, with_company, noun=DEFAULT_NOUN):
     """ตัวเลขสรุปภาพรวม: ยอดรวม, รถส่วนน้อยที่ใช้ค่าซ่อมส่วนใหญ่, งานซ่อมหลัก, เดือนสูงสุด"""
     charts = data["charts"]
@@ -170,12 +214,7 @@ def overview(data, with_company, noun=DEFAULT_NOUN):
 
     by_car = charts["repair_by_car"]
     if by_car["total"] > 0 and len(by_car["series"]) >= MIN_CARS_TO_COMPARE:
-        running, count = 0.0, 0
-        for v in by_car["series"]:
-            running += v
-            count += 1
-            if running >= by_car["total"] * 0.8:
-                break
+        count = cars_for_share(by_car)
         with_cost = len(by_car["series"])
         facts.append(
             fact(
@@ -250,19 +289,19 @@ def month_spikes(data, show_causes=True):
             if show_causes
             else []
         )
-        cause_text = (
-            " ส่วนใหญ่มาจาก " + ", ".join(f"{c['name']} {c['value']}" for c in cars) if cars else ""
-        )
         out.append(
             item(
                 MEDIUM,
                 "anomaly",
-                f"เดือน{month}จ่ายค่าซ่อมมากกว่าปกติ",
-                f"{baht(v)} ({times(v / avg)}ของเดือนทั่วไป ที่เฉลี่ย {baht(avg)})" + cause_text,
+                f"เดือน{month}จ่ายค่าซ่อม {times(v / avg)}ของเดือนทั่วไป",
+                # รถที่เป็นต้นเหตุอยู่ใน cars (หน้าเว็บแสดงเป็นรายการ) ไม่ต่อท้ายข้อความซ้ำ
+                f"จ่ายไป {baht(v)} · เดือนทั่วไปเฉลี่ย {baht(avg)}",
                 compare=compare(v, avg, baht(v), baht(avg), f"เดือน{month}", "เดือนทั่วไป (เฉลี่ย)"),
                 cars=cars,
                 hint="ดูว่าเป็นงานซ่อมใหญ่ที่วางแผนไว้ หรือเสียกะทันหัน",
+                measure=f"ค่าซ่อมรายเดือน เทียบเฉลี่ย {baht(avg)}",
                 chart="repair_by_month",
+                stat=f"{v / avg:,.1f}×",
             )
         )
     return out[:2]
@@ -317,7 +356,9 @@ def trends(data, partial_last_month, noun=DEFAULT_NOUN):
                 hint=""
                 if better
                 else f"ดูกราฟรายเดือนด้านล่างว่าเพิ่มขึ้นจาก{noun}คันไหนหรือประเภทงานซ่อมอะไร",
+                measure="" if better else f"{label}รายเดือน ให้กลับไปใกล้ {show(before)}",
                 chart=None if better else chart,
+                stat=f"{'-' if better else '+'}{abs(change) * 100:.0f}%",
             )
         )
     return out
@@ -350,17 +391,43 @@ def data_quality(data, rows, unmatched_total, no_dep_cars):
             car_target(worst) if worst else None,
             "ดูคันที่ชั่วโมงติดลบ",
             points=problems,
-            hint="แก้ที่ webstock แล้วกดอัปเดตข้อมูล ตัวเลขในหน้านี้จะถูกต้องขึ้น",
+            hint="แก้ที่ webstock แล้วกดอัปเดต webstock ตัวเลขในหน้านี้จะถูกต้องขึ้น",
         )
     ]
 
 
-def selected_car_overview(data, noun=DEFAULT_NOUN, fuel=FUEL_PER_HOUR):
-    """เลือกรถคันเดียว: เทียบคันนี้กับรถคันอื่นในตัวกรองเดียวกัน"""
+def selected_headline(data, noun=DEFAULT_NOUN):
+    """เลือกรถคันเดียว: คันนี้ค่าซ่อมอันดับเท่าไร และต่อชั่วโมงแพงกว่าคันอื่นแค่ไหน"""
     car = data["selected_car"]
     rows = data["car_table"]["rows"]
+    if not car.get("repair_total"):
+        return None
+    rank = car_rank(car, rows)
+    title = f"{car_name(car)} ค่าซ่อม {baht(car['repair_total'])}" + (
+        f" มากเป็นอันดับ {rank} จาก {len(rows)} คัน" if rank else ""
+    )
+    why = ""
+    values = [
+        r["repair_cost_per_hr"] for r in rows if r["work_total"] > 0 and r["repair_cost_per_hr"]
+    ]
+    if len(values) >= MIN_CARS_TO_COMPARE and car.get("repair_cost_per_hr"):
+        mid = median(values)
+        if mid > 0:
+            ratio = car["repair_cost_per_hr"] / mid
+            why = (
+                f"ค่าซ่อมต่อชั่วโมง {times(ratio)}ของ{typical(noun)} ควรดูประวัติซ่อมและรอบ PM ของคันนี้"
+                if ratio >= 1.5
+                else f"ค่าซ่อมต่อชั่วโมงใกล้เคียง{typical(noun)}"
+                if ratio >= 0.8
+                else f"ค่าซ่อมต่อชั่วโมงต่ำกว่า{typical(noun)} {(1 - ratio) * 100:.0f}%"
+            )
+    return {"title": title, "why": why}
+
+
+def car_rank(car, rows):
+    """อันดับค่าซ่อมของรถคันนี้ในตัวกรอง (1 = มากสุด)"""
     ranked = sorted(rows, key=lambda r: -r["repair_total"])
-    rank = next(
+    return next(
         (
             i + 1
             for i, r in enumerate(ranked)
@@ -369,6 +436,13 @@ def selected_car_overview(data, noun=DEFAULT_NOUN, fuel=FUEL_PER_HOUR):
         ),
         None,
     )
+
+
+def selected_car_overview(data, noun=DEFAULT_NOUN, fuel=FUEL_PER_HOUR):
+    """เลือกรถคันเดียว: เทียบคันนี้กับรถคันอื่นในตัวกรองเดียวกัน"""
+    car = data["selected_car"]
+    rows = data["car_table"]["rows"]
+    rank = car_rank(car, rows)
     facts = [
         fact(
             "ค่าซ่อมรวม",
@@ -435,6 +509,7 @@ def build_insights(
     car = data["selected_car"]
 
     if car:
+        top = selected_headline(data, noun)
         lines = selected_car_overview(data, noun, fuel)
         items = month_spikes(data, show_causes=False) + trends(data, partial_last_month, noun)
         negative = car["work_total"] < 0
@@ -445,18 +520,23 @@ def build_insights(
                     "data",
                     "ชั่วโมงทำงานติดลบ",
                     "เลขไมล์/ชั่วโมงในบันทึกการใช้รถของคันนี้น่าจะคีย์ผิด ตัวเลขต่อชั่วโมงจึงคลาดเคลื่อน",
-                    hint="แก้บันทึกการใช้รถที่ webstock แล้วกดอัปเดตข้อมูล",
+                    hint="แก้บันทึกการใช้รถที่ webstock แล้วกดอัปเดต webstock",
                 )
             ]
     else:
+        top = headline(data, noun)
         lines = overview(data, with_company, noun)
         # รายชื่อรถที่ผิดปกติ (ซ่อมแพง/เสียบ่อย/กินน้ำมัน) อยู่ใน "รถที่ต้องจับตา" ที่เดียว
         # ส่วนนี้เหลือเฉพาะภาพรวม: เดือนที่พุ่ง แนวโน้ม และคุณภาพข้อมูล
+        spikes = month_spikes(data)
+        if spikes:
+            # เดือนที่พุ่งมีหัวข้อของตัวเองในรายการด้านล่างแล้ว ไม่ซ้ำในตัวเลขสรุป
+            lines = [f for f in lines if f["label"] != "เดือนที่จ่ายมากที่สุด"]
         items = (
-            month_spikes(data)
+            spikes
             + trends(data, partial_last_month, noun)
             + data_quality(data, rows, unmatched_total, no_dep_cars)
         )
 
     items.sort(key=lambda i: SEVERITY_ORDER[i["severity"]])
-    return {"overview": lines, "items": items}
+    return {"headline": top, "overview": lines, "items": items}

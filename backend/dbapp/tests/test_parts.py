@@ -74,6 +74,30 @@ def test_summary_counts_coverage_and_top_parts(setup):
     assert (tire["stkcod"], tire["name"], tire["qty"], tire["jobs"]) == ("TIRE", "ยาง", 3, 2)
 
 
+def test_top_parts_split_by_repair_type_of_issue_doc(setup):
+    job, part = setup["job"], setup["part"]
+    job(1)
+    job(2)
+    part(1, "TIRE", 4000, name="ยาง")  # ใบจ่าย OU1
+    SummaryMaintenancePart.objects.create(
+        stktyp="อะไหล่", ext_id=2, docnum="OU2", docdat=date(2026, 10, 4), stkcod="BELT",
+        name="สายพาน", qty=1, unit="เส้น", amount=500,
+    )  # fmt: skip
+    for docnum, name in (("OU1", "ช่วงล่าง"), ("OU2", "")):
+        SummaryRepairDoc.objects.create(
+            docnum=docnum, docdat=date(2026, 10, 3), summary_date=date(2026, 10, 1), year=2026,
+            month=10, repair_name=name, amount=1, branch_company_id="01", car_id=1, car_dep_id=1,
+        )  # fmt: skip
+
+    by_type = build_parts({**FILTER, "year": 2026})["by_type"]
+    # ประเภทที่รู้เรียงตามมูลค่า ไม่ระบุอยู่ท้าย
+    assert [(g["name"], g["amount"], g["jobs"]) for g in by_type] == [
+        ("ช่วงล่าง", 4000, 1),
+        ("ไม่ระบุ", 500, 1),
+    ]
+    assert [t["stkcod"] for t in by_type[0]["top"]] == ["TIRE"]
+
+
 def test_open_job_shows_parts_issued_so_far(setup):
     setup["job"](1)
     setup["part"](1, "TIRE", 4000)

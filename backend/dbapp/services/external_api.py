@@ -1,4 +1,4 @@
-"""เรียก API ของระบบ webstock (JWT) — ย้ายมาจาก views.py เดิม"""
+"""เรียก API ของระบบ webstock / webweight (JWT แบบเดียวกัน) — ย้ายมาจาก views.py เดิม"""
 
 import logging
 
@@ -22,21 +22,37 @@ class WebstockNotConfigured(APIException):
     )
 
 
-def get_base_api():
+class WebweightNotConfigured(APIException):
+    """ยังไม่ได้ตั้งค่า BaseAPI ของ webweight (ข้อมูลปฏิบัติงานการผลิตของโรงโม่)"""
+
+    status_code = 503
+    default_code = "webweight_not_configured"
+    default_detail = (
+        "ยังไม่ได้ตั้งค่าการเชื่อมต่อ webweight: "
+        'เพิ่ม Base API ชื่อ "webweight" (URL, ชื่อผู้ใช้, รหัสผ่าน) ในหน้า Admin'
+    )
+
+
+WEBSTOCK = "webstock"
+WEBWEIGHT = "webweight"
+NOT_CONFIGURED = {WEBSTOCK: WebstockNotConfigured, WEBWEIGHT: WebweightNotConfigured}
+
+
+def get_base_api(apiname=WEBSTOCK):
     # query เมื่อเรียกใช้งานจริง (ไม่ cache ตอน import)
     try:
-        return BaseAPI.objects.get(apiname="webstock")
+        return BaseAPI.objects.get(apiname=apiname)
     except BaseAPI.DoesNotExist:
-        raise WebstockNotConfigured from None
+        raise NOT_CONFIGURED[apiname] from None
 
 
-def get_base_url():
+def get_base_url(apiname=WEBSTOCK):
     # ตัด / ท้าย URL ที่กรอกใน Admin ทิ้ง ไม่งั้นต่อ path แล้วได้ "//jwt/create/" (404)
-    return get_base_api().url.rstrip("/")
+    return get_base_api(apiname).url.rstrip("/")
 
 
-def get_jwt_token(base_url=None):
-    api = get_base_api()
+def get_jwt_token(base_url=None, apiname=WEBSTOCK):
+    api = get_base_api(apiname)
     res = requests.post(
         f"{(base_url or api.url).rstrip('/')}/jwt/create/",
         json={"username": api.username, "password": api.password},
@@ -47,9 +63,9 @@ def get_jwt_token(base_url=None):
     return data["access"], data["refresh"]
 
 
-def refresh_token(refresh, base_url=None):
+def refresh_token(refresh, base_url=None, apiname=WEBSTOCK):
     res = requests.post(
-        f"{(base_url or get_base_url()).rstrip('/')}/jwt/refresh/",
+        f"{(base_url or get_base_url(apiname)).rstrip('/')}/jwt/refresh/",
         json={"refresh": refresh},
         timeout=TIMEOUT,
     )
@@ -57,14 +73,15 @@ def refresh_token(refresh, base_url=None):
     return res.json()["access"]
 
 
-def get_api_data(api_url, base_url=None):
+def get_api_data(api_url, base_url=None, apiname=WEBSTOCK):
     """GET ข้อมูลที่ต้องใช้ JWT รองรับ pagination แบบ DRF (results/next)
 
     base_url: ขอ token จากเซิร์ฟเวอร์เดียวกับ api_url (None = ใช้ BaseAPI)
+    apiname: BaseAPI ตัวไหน (webstock / webweight) ใช้ทั้ง URL และชื่อผู้ใช้/รหัสผ่าน
     คืนค่า [] เมื่อเกิด error (เหมือนเดิม) เพื่อไม่ให้ลบข้อมูลเก่าทิ้ง
     """
     try:
-        access, refresh = get_jwt_token(base_url)
+        access, refresh = get_jwt_token(base_url, apiname)
         headers = {"Authorization": f"Bearer {access}"}
 
         all_results = []
@@ -74,7 +91,7 @@ def get_api_data(api_url, base_url=None):
             res = requests.get(next_url, headers=headers, timeout=TIMEOUT)
 
             if res.status_code == 401:  # token หมดอายุ
-                headers = {"Authorization": f"Bearer {refresh_token(refresh, base_url)}"}
+                headers = {"Authorization": f"Bearer {refresh_token(refresh, base_url, apiname)}"}
                 res = requests.get(next_url, headers=headers, timeout=TIMEOUT)
 
             res.raise_for_status()
@@ -89,5 +106,5 @@ def get_api_data(api_url, base_url=None):
         return all_results
 
     except Exception:
-        logger.exception("webstock API error: %s", api_url)
+        logger.exception("%s API error: %s", apiname, api_url)
         return []

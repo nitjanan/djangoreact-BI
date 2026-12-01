@@ -6,6 +6,8 @@
 ไม่เทียบรายการที่ราคาแกว่งเกิน MAX_SPREAD เท่า (ค่าแรง จ้างเหมา ฯลฯ ราคาขึ้นกับงาน)
 ดูย้อนไปถึงต้นปีก่อนหน้า เพื่อให้มีราคาเดิมไว้เทียบ แต่แสดงเฉพาะอะไหล่ที่จ่ายในช่วงที่เลือก
 impact = ส่วนต่างราคาต่อหน่วย x จำนวนที่ใช้ในช่วงที่เลือก (จ่ายเพิ่มเพราะราคาเปลี่ยน โดยประมาณ)
+history = ราคาเดิม/ล่าสุดของรหัสที่ขอ (codes เช่น อะไหล่ที่ใช้มากที่สุด) ไม่ตัดตาม MIN_CHANGE
+  รวมรายการที่ราคาแกว่งเกิน MAX_SPREAD ด้วย (steady=False) ให้เห็นราคาจริง แต่ไม่ควรอ่าน % เป็นแนวโน้ม
 """
 
 from statistics import median
@@ -25,7 +27,18 @@ TOP_PARTS = 15
 MAX_POINTS = 24
 
 
-def build_part_prices(base_filter, year, months):
+def price_edges(points):
+    """[(วันที่, ราคา)] เรียงตามวัน -> (ราคาเดิม, ราคาล่าสุด, steady)
+
+    steady=False = ราคาสูงสุด/ต่ำสุดห่างเกิน MAX_SPREAD (ราคาตามงาน หรือคนละยี่ห้อ/ผู้ขาย)
+    """
+    prices = [price for _, price in points]
+    edge = max(1, min(EDGE_POINTS, len(points) // 2))
+    steady = max(prices) <= min(prices) * MAX_SPREAD
+    return median(prices[:edge]), median(prices[-edge:]), steady
+
+
+def build_part_prices(base_filter, year, months, codes=()):
     scope = {k: v for k, v in base_filter.items() if k not in PERIOD_KEYS}
     docs = (
         SummaryRepairDoc.objects.filter(
@@ -56,19 +69,32 @@ def build_part_prices(base_filter, year, months):
             if in_period:
                 item["period_qty"] += qty
 
+    wanted = {c.strip().upper() for c in codes if c}
+    history = []
     rows = []
     compared = 0
-    for item in items.values():
-        if item["period_qty"] <= 0 or len(item["days"]) < 2:
+    for key, item in items.items():
+        if item["period_qty"] <= 0:
             continue
         points = [(day, amount / qty) for day, (qty, amount) in sorted(item["days"].items())]
-        prices = [price for _, price in points]
-        if max(prices) > min(prices) * MAX_SPREAD:
+        first, last, steady = price_edges(points)
+        change = (last - first) / first
+        if key in wanted:
+            history.append(
+                {
+                    "stkcod": item["stkcod"],
+                    "first_date": points[0][0],
+                    "first_price": first,
+                    "last_date": points[-1][0],
+                    "last_price": last,
+                    "change": change * 100,
+                    "times": len(points),
+                    "steady": steady,
+                }
+            )
+        if len(points) < 2 or not steady:
             continue
         compared += 1
-        edge = min(EDGE_POINTS, len(points) // 2)
-        first, last = median(prices[:edge]), median(prices[-edge:])
-        change = (last - first) / first
         if abs(change) < MIN_CHANGE:
             continue
         rows.append(
@@ -97,4 +123,5 @@ def build_part_prices(base_filter, year, months):
         "min_change": MIN_CHANGE * 100,
         "up": up[:TOP_PARTS],
         "down": down[:TOP_PARTS],
+        "history": history,
     }

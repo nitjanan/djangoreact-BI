@@ -99,8 +99,11 @@ def test_month_spike_names_the_causing_cars():
     ]
     result = build_insights(data)
     spike = next(i for i in result["items"] if i["kind"] == "anomaly")
-    assert spike["title"] == "เดือนมิถุนายนจ่ายค่าซ่อมมากกว่าปกติ"
-    assert "รถ1 (C1) 900 บาท" in spike["detail"]
+    assert spike["title"] == "เดือนมิถุนายนจ่ายค่าซ่อม 4.0 เท่าของเดือนทั่วไป"
+    assert spike["measure"] == "ค่าซ่อมรายเดือน เทียบเฉลี่ย 250 บาท"
+    assert spike["detail"] == "จ่ายไป 1,000 บาท · เดือนทั่วไปเฉลี่ย 250 บาท"
+    # รถที่เป็นต้นเหตุอยู่ในรายชื่อ ไม่ต่อท้าย detail ซ้ำ
+    assert (spike["cars"][0]["name"], spike["cars"][0]["value"]) == ("รถ1 (C1)", "900 บาท")
     assert spike["cars"][0]["target"] == {"car_id": 1, "branch_company_id": "01"}
     assert spike["compare"]["value_label"] == "เดือนมิถุนายน"
     assert spike["chart"] == "repair_by_month"
@@ -120,6 +123,9 @@ def test_worsening_trend_links_to_its_chart():
         "เวลาซ่อมเฉลี่ยเพิ่มขึ้น": "reliability",
         "ค่าซ่อมเพิ่มขึ้น": "repair_by_month",
     }
+    # แย่ลง = มีสิ่งที่ต้องวัดผล
+    worse = next(i for i in result["items"] if i["title"].startswith("จำนวนครั้งที่เสียเพิ่มขึ้น"))
+    assert worse["measure"] == "จำนวนครั้งที่เสียรายเดือน ให้กลับไปใกล้ 5.0 ครั้ง/เดือน"
 
 
 def test_trend_excludes_partial_month_and_flags_improvement():
@@ -133,8 +139,9 @@ def test_trend_excludes_partial_month_and_flags_improvement():
     trend = next(i for i in result["items"] if i["title"] == "จำนวนครั้งที่เสียลดลง 50% ช่วงหลัง")
     assert trend["compare"]["value_label"] == "3 เดือนล่าสุด (เมษายน–มิถุนายน)"
     assert trend["compare"]["baseline_label"] == "ก่อนหน้านั้น (มกราคม–มีนาคม)"
-    # ดีขึ้น: ไม่มีสิ่งที่ต้องทำ จึงไม่มีลิงก์ไปกราฟ
+    # ดีขึ้น: ไม่มีสิ่งที่ต้องทำ จึงไม่มีลิงก์ไปกราฟและไม่ต้องวัดผล
     assert trend["chart"] is None
+    assert trend["measure"] == ""
 
     # เดือนสุดท้ายยังไม่จบ -> ตัดออก เหลือ 5 เดือน: ก่อนหน้า 2 เดือน ล่าสุด 3 เดือน
     result = build_insights(data, partial_last_month=True)
@@ -175,8 +182,32 @@ def test_selected_car_is_compared_with_fleet():
     assert (facts["เสีย"]["value"], facts["เสีย"]["note"]) == ("3 ครั้ง", "ซ่อมนานเฉลี่ย 12 ชม./ครั้ง")
 
 
+def test_headline_says_whether_cost_is_concentrated():
+    # 1 คันใช้ค่าซ่อม 80% -> กองอยู่ที่รถไม่กี่คัน
+    rows = [car(1, repair=800_000)] + [car(i, repair=20_000) for i in range(2, 12)]
+    head = build_insights(dashboard(rows, monthly=(200_000,) * 5 + (0,)))["headline"]
+    assert head["title"] == "ค่าซ่อม 1.00 ล้านบาท · 80% มาจากรถแค่ 1 จาก 11 คัน"
+    assert head["why"].startswith("ดูแลรถกลุ่มนี้ก่อน")
+    assert head["why"].endswith("ซ่อมซ่อมเครื่องยนต์มากที่สุด 100% ของค่าซ่อม")
+
+    # ทุกคันพอ ๆ กัน -> กระจาย
+    rows = [car(i, repair=10_000) for i in range(1, 11)]
+    head = build_insights(dashboard(rows, monthly=(20_000,) * 5 + (0,)))["headline"]
+    assert head["title"] == "ค่าซ่อม 100,000 บาท กระจายอยู่ในรถ 10 คัน ไม่ได้กองอยู่ที่คันไหน"
+
+
+def test_selected_car_headline():
+    rows = [car(1, repair=50_000)] + [car(i) for i in range(2, 8)]
+    data = dashboard(rows)
+    data["selected_car"] = rows[0]
+    head = build_insights(data)["headline"]
+    assert head["title"] == "รถ1 (C1) ค่าซ่อม 50,000 บาท มากเป็นอันดับ 1 จาก 7 คัน"
+    assert head["why"] == "ค่าซ่อมต่อชั่วโมง 5.0 เท่าของรถส่วนใหญ่ ควรดูประวัติซ่อมและรอบ PM ของคันนี้"
+
+
 def test_empty_filter():
     result = build_insights(dashboard([], monthly=(0,) * 6))
+    assert result["headline"] is None
     assert result["items"] == []
     [only] = result["overview"]
     assert only["note"] == "ยังไม่มีค่าซ่อมในตัวกรองนี้"

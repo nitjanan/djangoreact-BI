@@ -34,8 +34,10 @@ from .maintenance_stage import job_stage
 
 logger = logging.getLogger(__name__)
 
-# ข้อมูลสรุปเริ่มเก็บตั้งแต่ต้นปี 2026
-SYNC_START_DATE = date(2026, 1, 1)
+
+def full_sync_start(today):
+    """ปุ่ม "อัปเดต webstock" ดึงตั้งแต่ต้นปีก่อน ให้มีข้อมูลปีก่อนไว้เทียบ (แถบตัวเลขและเส้นเฉลี่ยปีก่อน)"""
+    return date(today.year - 1, 1, 1)
 
 
 def _month_start(item):
@@ -257,6 +259,24 @@ def sync_car_jobs(start_date, end_date):
 
 
 @transaction.atomic
+def sync_car_last_miles():
+    """เลขไมล์ล่าสุดของรถแต่ละคัน จากบันทึกการใช้รถ (ทั้งหมด ไม่ขึ้นกับช่วงวันที่)"""
+    base_url = settings.CARLOG_JOBS_API_BASE or get_base_url()
+    data = get_api_data(f"{base_url}/all/carlog/last/mile/api/", base_url)
+    if not data:
+        return False
+
+    latest = {item["car_id"]: item for item in data}
+    cars = list(BaseCar.objects.filter(id__in=latest))
+    for car in cars:
+        item = latest[car.id]
+        car.last_mile = item["mile"]
+        car.last_mile_date = item["date"]
+    BaseCar.objects.bulk_update(cars, ["last_mile", "last_mile_date"], batch_size=1000)
+    return True
+
+
+@transaction.atomic
 def sync_repair_docs(start_date, end_date):
     """ใบจ่ายอะไหล่รายใบ: นับการซ่อมของรถที่ไม่มีใบแจ้งซ่อม (webstock รุ่นเก่าไม่มี API นี้ -> ข้าม)"""
     url = f"{get_base_url()}/all/exp/repair/docs/api/between/{start_date}/{end_date}/"
@@ -421,6 +441,7 @@ def sync_summary(start_date, end_date):
         "oil": _safe_step("oil", sync_oil, start_date, end_date),
         "work": _safe_step("work", sync_work, start_date, end_date),
         "car_jobs": _safe_step("car_jobs", sync_car_jobs, start_date, end_date),
+        "last_mile": _safe_step("last_mile", sync_car_last_miles),
         "maintenance": _safe_step("maintenance", sync_maintenance),
         "repair_docs": _safe_step("repair_docs", sync_repair_docs, start_date, end_date),
         "unmatched": _safe_step("unmatched", sync_unmatched, start_date, end_date),
@@ -431,9 +452,9 @@ def sync_summary(start_date, end_date):
 
 
 def run_full_sync(today=None):
-    """ปุ่ม "อัปเดตข้อมูล" บน dashboard (เดิม: updateValueAPI)"""
+    """ปุ่ม "อัปเดต webstock" บน dashboard (เดิม: updateValueAPI)"""
     today = today or date.today()
-    return {"base": sync_base_data(), "summary": sync_summary(SYNC_START_DATE, today)}
+    return {"base": sync_base_data(), "summary": sync_summary(full_sync_start(today), today)}
 
 
 def run_recent_summary_sync(today=None, months=3):

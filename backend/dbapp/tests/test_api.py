@@ -147,11 +147,24 @@ def test_dashboard_requires_company(client):
     assert client.get("/api/dashboard/").status_code == 400
 
 
-def test_lookups_exclude_department_4(client):
-    BaseCarDepartment.objects.create(id=4, name="ซ่อน")
+def test_lookups_include_department_4(client):
+    BaseCarDepartment.objects.create(id=4, name="รถขนส่งร้อยเกาะ")
+    BaseCarDepartment.objects.create(id=6, name="รถเจาะ")
     names = [d["name"] for d in client.get("/api/car-departments/").json()]
-    assert names == ["แผนกรถ", "อื่นๆ"]
+    assert names == ["แผนกรถ", "รถเจาะ", "รถขนส่งร้อยเกาะ", "อื่นๆ"]  # ร้อยเกาะอยู่หลังรถเจาะ
     assert len(client.get("/api/cars/", {"code": "CAR2"}).json()) == 1
+
+
+def test_roi_koh_trucks_ma_uses_carlog_mile_against_8_hours(client):
+    """รถขนส่งร้อยเกาะ: ชั่วโมง = เลขไมล์ในบันทึกการใช้รถ (SummaryWork) เทียบ 8 ชม./วัน ไม่ใช้แผนโรงโม่"""
+    dep = BaseCarDepartment.objects.create(id=4, name="รถขนส่งร้อยเกาะ")
+    car = BaseCar.objects.create(id=40, code="R40", name="ร้อยเกาะ 1", car_dep=dep)
+    SummaryWork.objects.create(
+        branch_company_id="01", car_dep=dep, car=car, year=YEAR, month=1,
+        summary_date=date(YEAR, 1, 1), sum_diff_mile=60, count_diff_time=10, percent=0,
+    )  # fmt: skip
+    row = dashboard(client, company="ALL", car_dep=4).json()["car_table"]["rows"][0]
+    assert (row["work_total"], row["percent_ma"]) == (60, 60 / (10 * 8) * 100)
 
 
 def test_password_reset_flow(data):
@@ -190,8 +203,9 @@ def test_sync_requires_superuser(client, data, monkeypatch):
 
 
 def test_update_summary_from_api_needs_token_and_returns_text(client, data, settings, monkeypatch):
-    from dbapp.services import sync
+    from dbapp.services import sync, sync_production
 
+    monkeypatch.setattr(sync_production, "sync_recent_production", lambda: {})
     calls = []
     monkeypatch.setattr(
         sync,
@@ -235,9 +249,58 @@ def test_update_summary_from_api_needs_token_and_returns_text(client, data, sett
     assert res.content.decode() == str(WebstockNotConfigured.default_detail)
 
 
+def test_update_summary_from_api_also_pulls_webweight_last_3_months(client, settings, monkeypatch):
+    from datetime import date
+
+    from dbapp.services import sync, sync_production
+    from dbapp.services.external_api import WebweightNotConfigured
+
+    monkeypatch.setattr(
+        sync, "run_daily_sync", lambda: {"base": {"car": True}, "summary": {"repair": True}}
+    )
+    ranges = []
+
+    def fake_sync(start, end):
+        ranges.append((start, end))
+        return {f"{start}..{end}": 10}
+
+    monkeypatch.setattr(sync_production, "sync_production", fake_sync)
+    monkeypatch.setattr(
+        sync_production,
+        "date",
+        type("D", (date,), {"today": staticmethod(lambda: date(2026, 11, 30))}),
+    )
+    settings.SYNC_TOKEN = "s3cret"
+    url = "/api/update_summary_from_api/"
+    res = client.get(url, HTTP_X_SYNC_TOKEN="s3cret", REMOTE_ADDR="10.0.0.5")
+    assert (res.status_code, res.content.decode()) == (200, "update summary from api success")
+    assert ranges == [(date(2026, 8, 1), date(2026, 11, 30))]
+
+    # webweight ดึงไม่ได้บางช่วง / ยังไม่ได้ตั้งค่า: webstock ยังถือว่าสำเร็จ แต่บอกไว้ท้ายข้อความ
+    monkeypatch.setattr(
+        sync_production, "sync_production", lambda s, e: {"2026-08-01..2026-11-30": False}
+    )
+    res = client.get(url, HTTP_X_SYNC_TOKEN="s3cret", REMOTE_ADDR="10.0.0.5")
+    assert res.status_code == 200
+    assert (
+        res.content.decode()
+        == "update summary from api success; webweight failed: 2026-08-01..2026-11-30"
+    )
+
+    def not_configured(s, e):
+        raise WebweightNotConfigured
+
+    monkeypatch.setattr(sync_production, "sync_production", not_configured)
+    res = client.get(url, HTTP_X_SYNC_TOKEN="s3cret", REMOTE_ADDR="10.0.0.5")
+    assert res.status_code == 200
+    assert res.content.decode().endswith("; webweight not configured")
+
+
 def test_update_summary_from_api_without_token_only_on_the_server(client, settings, monkeypatch):
     # เหมือนระบบเดิม: เปิด URL บนเครื่อง server ได้เลย (Task Scheduler) แต่เครื่องอื่นต้องมีรหัส
-    from dbapp.services import sync
+    from dbapp.services import sync, sync_production
+
+    monkeypatch.setattr(sync_production, "sync_recent_production", lambda: {})
 
     calls = []
     monkeypatch.setattr(
@@ -294,9 +357,14 @@ def test_sync_without_webstock_config_explains_instead_of_500(client, data):
 
 
 def test_car_table_shows_start_year_brand_and_model(client):
-    BaseCar.objects.filter(id=1).update(start_year=2019, brand="SANY", car_model="SY215C")
+    BaseCar.objects.filter(id=1).update(
+        start_year=2019, brand="SANY", car_model="SY215C",
+        last_mile=73010.5, last_mile_date=date(YEAR, 11, 18),
+    )  # fmt: skip
     rows = {r["code"]: r for r in dashboard(client, company="ALL").json()["car_table"]["rows"]}
     assert rows["CAR1"]["age"] == YEAR - 2019
+    assert (rows["CAR1"]["last_mile"], rows["CAR1"]["last_mile_date"]) == (73010.5, f"{YEAR}-11-18")
+    assert rows["CAR2"]["last_mile"] is None
     assert rows["CAR2"]["age"] is None
     assert rows["CAR1"]["car_type_name"] == "รถบรรทุก"
     assert (rows["CAR1"]["start_year"], rows["CAR1"]["brand"], rows["CAR1"]["car_model"]) == (
@@ -356,6 +424,7 @@ def test_sync_summary_continues_after_failed_step(monkeypatch):
     monkeypatch.setattr(sync, "sync_maintenance", lambda *a: True)
     monkeypatch.setattr(sync, "sync_unmatched", lambda *a: True)
     monkeypatch.setattr(sync, "sync_car_jobs", lambda *a: True)
+    monkeypatch.setattr(sync, "sync_car_last_miles", lambda *a: True)
     monkeypatch.setattr(sync, "sync_repair_docs", lambda *a: True)
 
     result = sync.sync_summary(None, None)
@@ -365,6 +434,7 @@ def test_sync_summary_continues_after_failed_step(monkeypatch):
         "oil": True,
         "work": False,
         "car_jobs": True,
+        "last_mile": True,
         "maintenance": True,
         "repair_docs": True,
         "unmatched": True,
@@ -530,10 +600,30 @@ def test_truck_hours_come_from_carlog_jobs_and_summarise_by_expense_department(c
     job(t1, "เปิดหน้าดิน", "บรรทุกดิน", 2)
     job(t1, None, "วางบิล", 1)
 
+    # ยังไม่มีข้อมูลผลิตของบริษัท -> ไม่มีชั่วโมงที่วางแผนให้เทียบ ไม่คิด %MA
+    body = dashboard(client, company="ALL", car_dep=2).json()
+    assert body["car_table"]["rows"][0]["percent_ma"] is None
+
+    # %MA เทียบชั่วโมงที่โรงโม่ของบริษัทวางแผน (เฉลี่ยทุกโรง ทุกวันในเดือนนั้น, line 1)
+    from dbapp.models import ProductionSite, SummaryProduction
+
+    for n, (site_id, plans) in enumerate([("009PL", [10, 12]), ("010PL", [8])]):
+        site = ProductionSite.objects.create(site_id=site_id, branch_company=co1)
+        for d, plan in enumerate(plans, start=1):
+            SummaryProduction.objects.create(
+                id=n * 10 + d, site=site, line=1, production_date=date(YEAR, 1, d),
+                summary_date=date(YEAR, 1, 1), year=YEAR, month=1, plan_hours=plan,
+            )  # fmt: skip
+    SummaryProduction.objects.create(
+        id=99, site=site, line=2, production_date=date(YEAR, 1, 1),
+        summary_date=date(YEAR, 1, 1), year=YEAR, month=1, plan_hours=24,
+    )  # line 2 ไม่นับ  # fmt: skip
+
     body = dashboard(client, company="ALL", car_dep=2).json()
     rows = {r["code"]: r for r in body["car_table"]["rows"]}
     assert rows["T1"]["work_total"] == 13
-    assert rows["T1"]["percent_ma"] == 13 / (2 * 8) * 100  # มาตรฐาน 8 ชม./วัน
+    assert rows["T1"]["percent_ma"] == pytest.approx(13 / (2 * 10) * 100)  # แผนเฉลี่ย 10 ชม./วัน
+    assert body["charts"]["work_by_month"]["percent"][0] == round(13 / (2 * 10) * 100, 2)
     assert rows["T2"]["work_total"] == 4
     assert body["charts"]["work_by_month"]["hours"][0] == 17
 
@@ -806,6 +896,28 @@ def test_brand_filters_whole_dashboard_like_car_type(client):
     assert body["charts"]["repair_by_type"]["total"] == 1500
 
 
+def test_model_filters_whole_dashboard_within_brand(client):
+    BaseCar.objects.filter(id=1).update(brand="ISUZU", car_model="D - Max")
+    BaseCar.objects.filter(id=2).update(brand="ISUZU", car_model="MU-7")
+
+    body = dashboard(client, company="ALL").json()
+    assert body["filters"]["model"] is None
+    # ยังไม่เลือกยี่ห้อ: ชื่อรุ่นมียี่ห้อนำหน้า
+    labels = {m["key"]: m["label"] for m in body["models"]}
+    assert labels == {"DMAX": "ISUZU D - Max", "MU7": "ISUZU MU-7"}
+
+    body = dashboard(client, company="ALL", brand="ISUZU", model="DMAX").json()
+    assert body["filters"]["model"] == "DMAX"
+    assert [r["car_id"] for r in body["car_table"]["rows"]] == [1]
+    assert body["charts"]["repair_by_type"]["total"] == 1000  # กราฟกรองตามรุ่นด้วย
+    assert {m["label"] for m in body["models"]} == {"D - Max", "MU-7"}  # ยังเลือกรุ่นอื่นได้
+
+    # รุ่นที่ไม่มีในตัวกรองนี้ -> ทุกรุ่น
+    body = dashboard(client, company="ALL", model="NOPE").json()
+    assert body["filters"]["model"] is None
+    assert body["charts"]["repair_by_type"]["total"] == 1500
+
+
 def test_car_history_lists_jobs_by_expense_department(client):
     def job(company_id, car_id, dept, name, hours, km=0):
         SummaryCarJob.objects.create(
@@ -888,3 +1000,62 @@ def test_meter_hours_from_webstock_replace_month_difference(client):
 
     history = client.get("/api/car-history/30/", {"branch_company_id": "01"}).json()
     assert history["totals"]["work_total"] == 630
+
+
+def test_sync_car_last_miles_updates_known_cars(db, settings, monkeypatch):
+    from dbapp.services import sync
+
+    settings.CARLOG_JOBS_API_BASE = "http://local-webstock"
+    car = BaseCar.objects.create(id=901, code="S90", name="รถทดสอบไมล์")
+    calls = []
+
+    def fake(url, base_url=None):
+        calls.append(url)
+        return [
+            {"car_id": 901, "branch_company": "01", "date": f"{YEAR}-11-18", "mile": 73010.5},
+            {"car_id": 999999, "branch_company": "01", "date": f"{YEAR}-11-18", "mile": 5},
+        ]
+
+    monkeypatch.setattr(sync, "get_api_data", fake)
+
+    assert sync.sync_car_last_miles() is True
+    assert calls == ["http://local-webstock/all/carlog/last/mile/api/"]
+    car.refresh_from_db()
+    assert float(car.last_mile) == 73010.5
+    assert car.last_mile_date == date(YEAR, 11, 18)
+
+
+def test_compare_has_last_year_monthly_averages(client):
+    car = BaseCar.objects.get(id=1)
+    common = dict(branch_company_id="01", car=car, car_dep_id=car.car_dep_id, year=YEAR - 1)
+    SummaryRepair.objects.create(**common, month=1, amount=100)
+    SummaryRepair.objects.create(**common, month=2, amount=300)
+    avg = dashboard(client, company="ALL").json()["compare"]["monthly_avg"]
+    assert avg["repair"] == 200  # เฉลี่ยเฉพาะเดือนที่มีข้อมูล
+    assert avg["oil"] is None
+
+
+def test_full_sync_pulls_from_start_of_last_year(monkeypatch):
+    from dbapp.services import sync
+
+    calls = []
+    monkeypatch.setattr(sync, "sync_base_data", lambda: {})
+    monkeypatch.setattr(sync, "sync_summary", lambda start, end: calls.append((start, end)) or {})
+    sync.run_full_sync(today=date(2026, 11, 30))
+    assert calls == [(date(2025, 1, 1), date(2026, 11, 30))]
+
+
+def test_sync_webweight_button_pulls_everything_since_production_start(client, data, monkeypatch):
+    from dbapp.services import sync_production
+
+    calls = []
+    monkeypatch.setattr(
+        sync_production, "sync_production", lambda start, end: calls.append(start) or {"a..b": 5}
+    )
+    assert client.post("/api/sync/webweight/").status_code == 403
+
+    data["user"].is_superuser = True
+    data["user"].save()
+    res = client.post("/api/sync/webweight/")
+    assert (res.status_code, res.json()["result"]) == (200, {"a..b": 5})
+    assert calls == [date(2024, 1, 1)]

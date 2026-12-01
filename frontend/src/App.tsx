@@ -12,6 +12,7 @@ import { LoginPage } from '@/pages/auth/LoginPage'
 import { ResetPasswordPage } from '@/pages/auth/ResetPasswordPage'
 const DashboardPage = lazy(() => import('@/pages/dashboard/DashboardPage'))
 const CarHistoryPage = lazy(() => import('@/pages/car/CarHistoryPage'))
+const MillsPage = lazy(() => import('@/pages/mills/MillsPage'))
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -37,6 +38,15 @@ const router = createBrowserRouter([
             element: (
               <Suspense>
                 <DashboardPage />
+              </Suspense>
+            ),
+          },
+          {
+            // โรงโม่: ยอดผลิต (webweight) เทียบค่าซ่อม /mills?company=&year=
+            path: 'mills',
+            element: (
+              <Suspense>
+                <MillsPage />
               </Suspense>
             ),
           },

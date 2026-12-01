@@ -89,7 +89,7 @@ export function UnmatchedTable({ data }: { data: Schemas['Unmatched'] }) {
           <p className="max-w-[80ch] text-sm text-muted-foreground">
             ข้อความในช่องหมายเหตุของเอกสารไม่ตรงกับชื่อหรือรหัสรถใน webstock จึงไม่นับในตัวเลขรายคัน ถ้าเป็นรถ
             ให้ตั้งค่าที่ webstock (หน้า admin ของทะเบียนรถ → รายการที่ยังจับคู่ทะเบียนรถ/เครื่องจักร/หน่วยงานไม่ได้)
-            แล้วกดอัปเดตข้อมูล
+            แล้วกดอัปเดต webstock
           </p>
 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
