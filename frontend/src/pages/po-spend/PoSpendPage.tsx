@@ -38,6 +38,7 @@ import {
   millions,
   mineTypeTotal,
   monthLabels,
+  monthName,
   poSectionId,
   sum,
   typeColor,
@@ -256,7 +257,7 @@ function PoSpendSections({
   const labels = monthLabels(data)
   const c = useMemo(() => combineMines(data), [data])
   const partialNote = data.partial_month
-    ? `* ${labels[labels.length - 1].replace('*', '')} ยังไม่จบเดือน`
+    ? `* ${monthName(data.months[data.months.length - 1])} ยังไม่จบเดือน`
     : undefined
 
   return (

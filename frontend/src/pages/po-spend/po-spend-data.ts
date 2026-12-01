@@ -23,10 +23,13 @@ export function typeColor(code: string, index: number) {
 
 const MONTHS_TH = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.']
 
-/** '2026-03' -> 'มี.ค.' (เดือนสุดท้ายที่ยังไม่จบมี * ต่อท้าย) */
+/** '2026-03' -> 'มี.ค.' */
+export const monthName = (month: string) => MONTHS_TH[Number(month.slice(5, 7)) - 1]
+
+/** ป้ายเดือนของแกนกราฟ (เดือนสุดท้ายที่ยังไม่จบมี * ต่อท้าย) */
 export function monthLabels(data: PoSpend) {
   return data.months.map((m, i) => {
-    const label = MONTHS_TH[Number(m.slice(5, 7)) - 1]
+    const label = monthName(m)
     return data.partial_month && i === data.months.length - 1 ? `${label}*` : label
   })
 }
