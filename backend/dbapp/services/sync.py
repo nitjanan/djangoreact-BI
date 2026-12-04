@@ -39,9 +39,13 @@ from .maintenance_stage import job_stage
 logger = logging.getLogger(__name__)
 
 
+# ปุ่ม "อัปเดต webstock" ดึงตั้งแต่ 1 ม.ค. 2026 (ข้อมูลก่อนหน้าที่อยู่ใน DB แล้วไม่ถูกลบ)
+FULL_SYNC_START_DATE = date(2026, 1, 1)
+
+
 def full_sync_start(today):
-    """ปุ่ม "อัปเดต webstock" ดึงตั้งแต่ต้นปีก่อน ให้มีข้อมูลปีก่อนไว้เทียบ (แถบตัวเลขและเส้นเฉลี่ยปีก่อน)"""
-    return date(today.year - 1, 1, 1)
+    """ปุ่ม "อัปเดต webstock" ดึงตั้งแต่ FULL_SYNC_START_DATE"""
+    return FULL_SYNC_START_DATE
 
 
 def _month_start(item):

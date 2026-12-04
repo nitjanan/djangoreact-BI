@@ -31,7 +31,7 @@ class Command(Utf8OutputCommand):
         parser.add_argument(
             "--full",
             action="store_true",
-            help='ดึงตั้งแต่ต้นปีก่อน เหมือนปุ่ม "อัปเดต webstock" (ใช้เวลานานกว่า)',
+            help='ดึงตั้งแต่ 1 ม.ค. 2026 เหมือนปุ่ม "อัปเดต webstock" (ใช้เวลานานกว่า)',
         )
         parser.add_argument(
             "--date",
@@ -44,7 +44,7 @@ class Command(Utf8OutputCommand):
             raise CommandError("--months ต้องมากกว่า 0")
 
         started = time.monotonic()
-        scope = "ทั้งหมดตั้งแต่ต้นปี" if full else f"ย้อนหลัง {months} เดือน"
+        scope = "ทั้งหมดตั้งแต่ 1 ม.ค. 2026" if full else f"ย้อนหลัง {months} เดือน"
         self.stdout.write(f"ดึงข้อมูลจาก webstock ({scope})")
         try:
             if full:

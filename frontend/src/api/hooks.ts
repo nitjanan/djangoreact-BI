@@ -121,7 +121,7 @@ export function useCarHistory(carId: number, branchCompanyId: string | null) {
   })
 }
 
-/** ปุ่ม "อัปเดต webweight" (เฉพาะ superuser) — ดึงข้อมูลผลิตทั้งหมดตั้งแต่ 1 ม.ค. 2024 แล้วโหลดใหม่ */
+/** ปุ่ม "อัปเดต webweight" (เฉพาะ superuser) — ดึงข้อมูลผลิตทั้งหมดตั้งแต่ 1 ม.ค. 2026 แล้วโหลดใหม่ */
 export function useSyncWebweight() {
   const qc = useQueryClient()
   return useMutation({

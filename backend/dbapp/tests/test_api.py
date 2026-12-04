@@ -1056,14 +1056,14 @@ def test_compare_has_last_year_monthly_averages(client):
     assert avg["oil"] is None
 
 
-def test_full_sync_pulls_from_start_of_last_year(monkeypatch):
+def test_full_sync_pulls_from_2026(monkeypatch):
     from dbapp.services import sync
 
     calls = []
     monkeypatch.setattr(sync, "sync_base_data", lambda: {})
     monkeypatch.setattr(sync, "sync_summary", lambda start, end: calls.append((start, end)) or {})
     sync.run_full_sync(today=date(2026, 11, 30))
-    assert calls == [(date(2025, 1, 1), date(2026, 11, 30))]
+    assert calls == [(date(2026, 1, 1), date(2026, 11, 30))]
 
 
 def test_sync_webweight_button_pulls_everything_since_production_start(client, data, monkeypatch):
@@ -1079,7 +1079,7 @@ def test_sync_webweight_button_pulls_everything_since_production_start(client, d
     data["user"].save()
     res = client.post("/api/sync/webweight/")
     assert (res.status_code, res.json()["result"]) == (200, {"a..b": 5})
-    assert calls == [date(2024, 1, 1)]
+    assert calls == [date(2026, 1, 1)]
 
 
 def test_dashboard_chart_warnings_go_to_the_affected_charts():
