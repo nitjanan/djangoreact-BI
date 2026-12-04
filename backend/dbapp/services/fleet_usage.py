@@ -11,7 +11,7 @@
 
 from statistics import median
 
-from django.db.models import Case, F, FloatField, Sum, Value, When
+from django.db.models import Sum
 
 from dbapp.models import SummaryCarJob, SummaryOil
 from dbapp.services.dashboard import (
@@ -20,6 +20,7 @@ from dbapp.services.dashboard import (
     summary_work,
     work_source,
 )
+from dbapp.services.fuel_km import trusted_sum
 from dbapp.services.insights import FUEL_PER_HOUR, MIN_CARS_TO_COMPARE
 
 FUEL_SPIKE_FACTOR = 1.3  # สูงกว่าค่ากลางของคันเดียวกันกี่เท่าจึงถือว่าผิดปกติ
@@ -67,20 +68,14 @@ def car_months(base_filter):
         .values(*CAR_FIELDS, "month")
         .annotate(
             oil=Sum("sum_liter"),
-            km=Sum("sum_km"),
-            km_liters=Sum(
-                Case(
-                    When(sum_km__gt=0, then=F("sum_liter")),
-                    default=Value(0),
-                    output_field=FloatField(),
-                ),
-                output_field=FloatField(),
-            ),
+            # ลิตร/กม. คิดเฉพาะแถวที่เลขไมล์เชื่อได้ (ดู fuel_km)
+            km_liters=trusted_sum("sum_liter"),
+            km_rated=trusted_sum("sum_km"),
         )
     ):
         m = month_of(item)
         m["oil"] = float(item["oil"] or 0)
-        m["km"] = float(item["km"] or 0)
+        m["km"] = float(item["km_rated"] or 0)
         m["km_liters"] = float(item["km_liters"] or 0)
 
     if work_source(car_dep_id)[0] is SummaryCarJob:

@@ -187,6 +187,9 @@ class CompareSerializer(serializers.Serializer):
     month_to = serializers.IntegerField()
     has_data = serializers.BooleanField()
     repair_total = serializers.FloatField()
+    oil_total = serializers.FloatField(
+        help_text="ลิตรรวมปีก่อน (แท็บอื่นๆ รวมน้ำมันที่จับคู่กับรถไม่ได้ด้วย เหมือน repair_total)"
+    )
     totals = CarTotalsSerializer(allow_null=True)
     monthly_avg = MonthlyAvgSerializer(
         help_text="ค่าเฉลี่ยต่อเดือนของปีก่อน ตามตัวกรองของกราฟรายเดือน (รวมรถที่เลือก) ไว้วาดเส้นเทียบ"
@@ -215,21 +218,29 @@ class SeriesTotalChartSerializer(SeriesChartSerializer):
     total = serializers.FloatField()
 
 
+def _nullable_floats():
+    """ค่ารายเดือนที่คิดไม่ได้บางเดือน (null = ข้อมูลไม่พอ ไม่ใช่ 0)"""
+    return serializers.ListField(child=serializers.FloatField(allow_null=True))
+
+
 class OilChartSerializer(serializers.Serializer):
     labels = _labels()
     liters = _floats()
-    liter_per_km = _floats()
+    liter_per_km = _nullable_floats()
 
 
 class WorkChartSerializer(serializers.Serializer):
     labels = _labels()
     hours = _floats()
-    percent = _floats()
+    percent = _nullable_floats()
 
 
 class RepairVsWorkChartSerializer(serializers.Serializer):
     labels = _labels()
     repair = _floats()
+    rated_repair = serializers.ListField(
+        child=serializers.FloatField(), help_text="ค่าซ่อมเฉพาะรถที่มีชั่วโมงทำงานในเดือนนั้น (ใช้คิดบาท/ชม.)"
+    )
     work = _floats()
 
 
@@ -758,6 +769,10 @@ class DashboardSerializer(serializers.Serializer):
     )
     compare = CompareSerializer()
     insights = InsightsSerializer()
+    chart_warnings = serializers.DictField(
+        child=serializers.ListField(child=serializers.CharField()),
+        help_text="ข้อมูลไม่พอของแต่ละกราฟ {กราฟ: [ข้อความ]} (ไม่มีกราฟนั้น = ข้อมูลพอ)",
+    )
     last_synced_at = serializers.DateTimeField(
         allow_null=True, help_text="เวลาที่อัปเดตข้อมูลจาก webstock ครั้งล่าสุด"
     )
@@ -790,6 +805,7 @@ class CarHistoryTotalsSerializer(serializers.Serializer):
     repair_total = serializers.FloatField()
     work_total = serializers.FloatField()
     repair_cost_per_hr = serializers.FloatField(allow_null=True)
+    rated_repair_total = serializers.FloatField(help_text="ค่าซ่อมในช่วงที่มีชั่วโมงทำงาน (ใช้คิดต้นทุน/ชม.)")
     ticket_count = serializers.IntegerField()
     breakdown_count = serializers.IntegerField()
     doc_breakdown_count = serializers.IntegerField(
@@ -858,6 +874,10 @@ class CarHistorySerializer(serializers.Serializer):
         many=True, help_text="การซ่อมจากใบจ่ายอะไหล่ของรถที่ไม่มีใบแจ้งซ่อม ใหม่ -> เก่า"
     )
     jobs = JobsSerializer(help_text="งานที่ทำจากบันทึกการใช้รถ แยกตามแผนกค่าใช้จ่าย")
+    chart_warnings = serializers.DictField(
+        child=serializers.ListField(child=serializers.CharField()),
+        help_text="ข้อมูลไม่พอของแต่ละกราฟ {กราฟ: [ข้อความ]} (ไม่มีกราฟนั้น = ข้อมูลพอ)",
+    )
 
 
 # ------------------------------------------------------------------ sync
@@ -1399,3 +1419,7 @@ class MillsSerializer(serializers.Serializer):
     reliability_trend = MillReliabilityTrendSerializer()
     wear_intervals = MillWearIntervalsSerializer()
     daily = MillDailySerializer(many=True)
+    chart_warnings = serializers.DictField(
+        child=serializers.ListField(child=serializers.CharField()),
+        help_text="ข้อมูลไม่พอของแต่ละกราฟ {กราฟ: [ข้อความ]} (ไม่มีกราฟนั้น = ข้อมูลพอ)",
+    )

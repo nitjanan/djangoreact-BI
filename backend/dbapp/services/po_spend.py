@@ -7,6 +7,10 @@ webstock สรุปยอดมาแล้ว (ดู djangostock stock/po_sp
   ≥ 300,000 บาท (หรือ 15% ของมัธยฐานยอดไม่ใช่น้ำมันต่อเดือนของเหมือง ถ้ามากกว่า) เดือนละไม่เกิน 2 ประเภท
 - D: ลิตรน้ำมันเกิน 1.25 × มัธยฐานลิตรของเหมือง
 - มัธยฐานคิดจากเดือนที่ครบเดือนแล้วเท่านั้น (ไม่นับเดือนปัจจุบันที่ยังไม่จบ)
+  และนับตั้งแต่เดือนแรกที่เหมืองมี PO (เหมืองที่เริ่มกลางปีไม่เอาเดือนก่อนเริ่มที่เป็น 0 มาคิด
+  และไม่นับเดือนแรกที่เริ่ม เพราะมักเริ่มกลางเดือน ยอดยังไม่เต็มเดือน)
+- เดือนฐานไม่ถึง MIN_BASELINE_MONTHS = ข้อมูลไม่พอหาค่าปกติ แสดงแค่ยอดรายเดือน ไม่ติดแท็ก
+  และแจ้งใน chart_warnings ของกราฟนั้นว่าอาจคลาดเคลื่อน
 """
 
 from __future__ import annotations
@@ -24,8 +28,12 @@ from dbapp.models import (
     SummaryPoCount,
     SummaryPoSpend,
 )
-from dbapp.services.dashboard import resolve_company_ids
-from dbapp.services.po_spend_insights import build_po_insights
+from dbapp.services.dashboard import last_synced_at, resolve_company_ids
+from dbapp.services.po_spend_insights import (
+    MIN_BASELINE_MONTHS,
+    build_chart_warnings,
+    build_po_insights,
+)
 
 BANDS = 11
 UNMAPPED = "unmapped"
@@ -46,7 +54,6 @@ SPIKE_MIN_BAHT = 300_000
 SPIKE_SHARE_OF_NON_OIL = 0.15
 SPIKES_PER_MONTH = 2
 LITRE_RATIO = 1.25
-MIN_BASELINE_MONTHS = 3
 
 
 def tag_letter(code):
@@ -126,6 +133,24 @@ def find_drivers(types, type_codes, oil_codes, litres, largest, baseline):
             )
     drivers.sort(key=lambda d: (d["month"], d["tag"] == "D"))
     return drivers, nf_med
+
+
+def active_baseline(mine, baseline):
+    """เดือนฐานของเหมือง: เดือนที่จบแล้ว ตั้งแต่เดือนแรกที่เหมืองมี PO
+    เหมืองที่เริ่มกลางปี (เดือนแรกไม่ใช่ ม.ค.) ไม่นับเดือนที่เริ่ม เพราะยอดยังไม่เต็มเดือน"""
+    months = len(mine["litres"])
+    first = next(
+        (
+            i
+            for i in range(months)
+            if any(v[i] for v in mine["types"].values())
+            or mine["po"]["oil"][i]
+            or mine["po"]["non"][i]
+        ),
+        months,
+    )
+    start = first + 1 if first > 0 else first
+    return [i for i in baseline if i >= start]
 
 
 def month_window(n_months, month_from=None, month_to=None):
@@ -219,8 +244,9 @@ def build_po_spend(user, company_code, year=None, today=None, month_from=None, m
     result_mines = []
     for company_id, mine in mines.items():
         type_values = {code: mine["types"][code] for code in type_codes}
+        mine_baseline = active_baseline(mine, baseline)
         drivers, nf_med = find_drivers(
-            type_values, type_codes, oil_codes, mine["litres"], mine["largest"], baseline
+            type_values, type_codes, oil_codes, mine["litres"], mine["largest"], mine_baseline
         )
         shown = {code: cut(values) for code, values in type_values.items()}
         po = {k: cut(v) for k, v in mine["po"].items()}
@@ -241,6 +267,8 @@ def build_po_spend(user, company_code, year=None, today=None, month_from=None, m
                     {**d, "month": d["month"] - lo} for d in drivers if lo <= d["month"] < hi
                 ],
                 "nf_med": nf_med,
+                # จำนวนเดือนที่ใช้หาค่าปกติ (ไม่ถึง MIN_BASELINE_MONTHS = ไม่มีค่าปกติ/แท็ก)
+                "baseline_months": len(mine_baseline),
                 "total": sum(sum(v) for v in shown.values()),
             }
         )
@@ -264,6 +292,9 @@ def build_po_spend(user, company_code, year=None, today=None, month_from=None, m
         "types": type_list,
         "mines": result_mines,
         "market": cut([prices.get(i) for i in range(n_months)]),
+        # ยอด PO อัปเดตพร้อมปุ่ม/งานอัปเดต webstock จึงใช้เวลาเดียวกัน
+        "last_synced_at": last_synced_at(),
     }
     data["insights"] = build_po_insights(data)
+    data["chart_warnings"] = build_chart_warnings(data)
     return data

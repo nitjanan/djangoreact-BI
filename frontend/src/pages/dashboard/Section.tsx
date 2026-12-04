@@ -1,6 +1,9 @@
 import { ChevronDown } from 'lucide-react'
 import { createContext, useContext, type ReactNode } from 'react'
 
+import { DataWarnings } from '@/components/DataWarnings'
+import { useChartWarnings } from '@/lib/chart-warnings'
+
 /** true = Section ข้างในแสดงแบบพับไว้ (กดหัวข้อเพื่อเปิด) */
 const FoldContext = createContext(false)
 
@@ -22,20 +25,28 @@ export function Section({
   id,
   title,
   description,
+  warnings,
+  warnKey,
   children,
 }: {
   /** ให้ลิงก์เลื่อนมาที่หัวข้อนี้ได้ */
   id?: string
   title: string
   description?: string
+  /** ข้อมูลไม่พอของตาราง/เนื้อหาในหัวข้อนี้ (กรอบสีเหลืองใต้หัวข้อ) */
+  warnings?: (string | false | null | undefined)[]
+  /** key ใน chart_warnings ของหน้า (ข้อความจาก backend) */
+  warnKey?: string
   children: ReactNode
 }) {
+  const warningList = useChartWarnings(warnKey, warnings)
   const folded = useContext(FoldContext)
   const bare = useContext(BareContext)
   if (bare) {
     return (
       <div className="grid grid-cols-1 gap-4" aria-label={title}>
         {description && <p className="text-sm text-muted-foreground">{description}</p>}
+        <DataWarnings warnings={warningList} />
         <BareContext.Provider value={false}>{children}</BareContext.Provider>
       </div>
     )
@@ -52,7 +63,10 @@ export function Section({
         </summary>
         {/* ส่วนที่ซ้อนข้างในไม่ต้องพับซ้ำ */}
         <FoldContext.Provider value={false}>
-          <div className="grid grid-cols-[minmax(0,1fr)] gap-4 px-4 pb-4">{children}</div>
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-4 px-4 pb-4">
+            <DataWarnings warnings={warningList} />
+            {children}
+          </div>
         </FoldContext.Provider>
       </details>
     )
@@ -63,6 +77,7 @@ export function Section({
         <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
         {description && <p className="text-sm text-muted-foreground">{description}</p>}
       </header>
+      <DataWarnings warnings={warningList} />
       {children}
     </section>
   )

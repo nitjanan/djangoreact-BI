@@ -227,7 +227,11 @@ def test_update_summary_from_api_needs_token_and_returns_text(client, data, sett
     assert client.get(url, **remote).status_code == 403  # GET ไม่ใช้ session (กัน CSRF)
     assert calls == []
     res = client.get(url, HTTP_X_SYNC_TOKEN="s3cret", **remote)
-    assert (res.status_code, res.content.decode()) == (200, "update summary from api success")
+    # ล้มบางขั้น: ยังสำเร็จ แต่บอกชื่อขั้นที่ล้ม
+    assert (res.status_code, res.content.decode()) == (
+        200,
+        "update summary from api success; webstock failed: repair",
+    )
     assert len(calls) == 1
 
     # ดึงไม่ได้เลยสักขั้น: ไม่บอกว่าสำเร็จ
@@ -475,6 +479,18 @@ def test_other_tab_shows_cars_without_department_and_unmatched_expenses(client):
     assert unmatched["oil_total"] == 40
     # ยอดรายเดือนรวมทั้งรถไม่มีแผนกและรายการที่จับคู่ไม่ได้: ม.ค. 50+300+700, ก.พ. 200
     assert body["charts"]["repair_by_month"]["series"] == [1050, 200]
+    # กราฟน้ำมันรายเดือนรวมน้ำมันที่จับคู่กับรถไม่ได้ด้วย (ไม่มีเลขไมล์ จึงคิด ลิตร/กม. ไม่ได้)
+    oil = body["charts"]["oil_by_month"]
+    assert (oil["labels"], oil["liters"], oil["liter_per_km"]) == (["มกราคม"], [40], [None])
+    # ยอดน้ำมันปีก่อนไว้เทียบกับแถบตัวเลข: รวมน้ำมันที่จับคู่ไม่ได้ของปีก่อนด้วย
+    SummaryUnmatched.objects.create(
+        branch_company=co2, year=YEAR - 1, month=1, month_th="", remark="ZX210LC",
+        summary_date=date(YEAR - 1, 1, 1), repair_amount=0, oil_qty=25,
+    )  # fmt: skip
+    body = dashboard(client, company="ALL", car_dep=0).json()
+    assert body["compare"]["oil_total"] == 25
+    # เส้นเฉลี่ยปีก่อนบนกราฟรายเดือนก็รวมรายการที่จับคู่ไม่ได้ เทียบกับแท่งปีนี้ได้ตรงกัน
+    assert body["compare"]["monthly_avg"]["oil"] == 25
 
     # แท็บแผนกปกติไม่มีรายการเหล่านี้
     normal = dashboard(client, company="ALL").json()
@@ -566,6 +582,7 @@ def test_truck_department_uses_liters_per_km(client):
     oil(1, 300, 1000)
     oil(2, 200, 1000)
     oil(3, 900, 0)  # เติมน้ำมันแต่ไม่ได้บันทึกไมล์ -> ไม่นับใน ลิตร/กม.
+    oil(4, 1666, 35)  # ไมล์บันทึกแค่ช่วงสั้น (47.6 ลิตร/กม.) -> ไม่นับใน ลิตร/กม.
 
     body = dashboard(client, company="ALL", car_dep=2).json()
     assert (body["filters"]["fuel_field"], body["filters"]["fuel_unit"]) == (
@@ -573,8 +590,10 @@ def test_truck_department_uses_liters_per_km(client):
         "ลิตร/กม.",
     )
     [row] = body["car_table"]["rows"]
-    assert (row["oil_total"], row["km_total"], row["liter_per_km"]) == (1400, 2000, 0.25)
+    assert (row["oil_total"], row["km_total"], row["liter_per_km"]) == (3066, 2035, 0.25)
     assert body["car_table"]["totals"]["liter_per_km"] == 0.25
+    # กราฟรายเดือน: เดือนที่ไมล์เชื่อไม่ได้เป็น 0 (ไม่มีค่า) แทน 47.6
+    assert body["charts"]["oil_by_month"]["liter_per_km"] == [0.3, 0.2, None, None]
 
     # แท็บอื่นๆ (มีเครื่องจักรปน) ยังเทียบเป็น ลิตร/ชม.
     other = dashboard(client, company="ALL", car_dep=0).json()["filters"]
@@ -1061,3 +1080,64 @@ def test_sync_webweight_button_pulls_everything_since_production_start(client, d
     res = client.post("/api/sync/webweight/")
     assert (res.status_code, res.json()["result"]) == (200, {"a..b": 5})
     assert calls == [date(2024, 1, 1)]
+
+
+def test_dashboard_chart_warnings_go_to_the_affected_charts():
+    from datetime import date
+
+    from dbapp.services.dashboard import dashboard_chart_warnings
+    from dbapp.services.insights import FUEL_PER_KM
+
+    def row(work):
+        return {"work_total": work, "repair_total": 1000.0, "oil_total": 0.0}
+
+    two = ["ม.ค.", "ก.พ."]
+    result = {
+        "car_table": {"rows": [row(10.0), row(0.0)], "totals": {"rated_cars": 1}},
+        "charts": {
+            "work_by_month": {"labels": two, "hours": [5.0, 3.0], "percent": [50.0, None]},
+            "oil_by_month": {"labels": two, "liters": [100.0, 80.0], "liter_per_km": [0.3, None]},
+            "repair_vs_work": {
+                "labels": two,
+                "repair": [2000.0, 500.0],
+                "rated_repair": [1000.0, 0.0],
+                "work": [5.0, 0.0],
+            },
+        },
+        "reliability": {
+            "failure_count": 4,
+            "repair_closed": 1,
+            "doc_failure_count": 2,
+            "doc_pm_count": 0,
+        },  # fmt: skip
+        "selected_car": None,
+        "filters": {"year": 2026, "month_from": 1, "month_to": 2},
+        "forecast": None,
+        "compare": {"has_data": False, "year": 2025},
+    }
+    w = dashboard_chart_warnings(
+        result,
+        noun="รถ",
+        fuel=FUEL_PER_KM,
+        partial_last_month=True,
+        today=date(2026, 2, 10),
+        unmatched_total=300.0,
+        invalid_work_months=2,
+    )
+
+    def text(key):
+        return " | ".join(w[key])
+
+    assert "1 จาก 2 คันมีค่าซ่อมแต่ไม่มีชั่วโมงทำงาน" in text("scatter")
+    assert "น้อยกว่า 5" in text("scatter")
+    assert "%MA เดือน ก.พ. คิดไม่ได้" in text("work_by_month")
+    assert "เลขหน้าปัด 2 รายการ" in text("work_by_month")
+    assert "ลิตร/กม. เดือน ก.พ. คิดไม่ได้" in text("oil_by_month")
+    assert "ยังคาดการณ์" in text("repair_by_month")
+    assert "ไม่มีข้อมูลปี 2568" in text("repair_by_month")
+    assert "เดือน ก.พ. มีค่าซ่อมแต่ไม่มีชั่วโมงทำงาน" in text("cost_per_hour")
+    assert "ค่าซ่อม 1,000 บาท เป็นของรถที่ไม่มีชั่วโมงทำงาน" in text("cost_per_hour")
+    assert "300 บาท ยังไม่รู้ว่าเป็นของรถคันไหน" in text("repair_breakdown")
+    assert "การเสีย 3 จาก 4 ครั้งไม่มีเวลาซ่อม" in text("downtime")
+    assert "1 ใบยังไม่ปิดงาน" in text("reliability_trend")
+    assert "ซ่อม 2 · PM 0 ครั้ง" in text("pm_vs_breakdown")

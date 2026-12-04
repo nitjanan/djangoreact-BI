@@ -161,6 +161,28 @@ def build_car_history(user, car_id, branch_company_id, now=None):
 
     repair_total = sum(repair.values())
     work_total = sum(work.values())
+    # ต้นทุน/ชม. คิดเฉพาะช่วงที่มีบันทึกชั่วโมงทำงาน (เดือนแรกถึงเดือนสุดท้ายที่มีชั่วโมง)
+    # ค่าซ่อมนอกช่วงนั้นไม่มีชั่วโมงให้หาร ถ้านับรวมจะทำให้ต้นทุน/ชม. สูงเกินจริง
+    worked = sorted(k for k, v in work.items() if v > 0)
+    in_span = (lambda k: worked[0] <= k <= worked[-1]) if worked else (lambda k: False)
+    rated_repair = sum(v for k, v in repair.items() if in_span(k))
+    outside = sorted(k for k, v in repair.items() if v > 0 and not in_span(k))
+    warnings = []  # กราฟค่าซ่อมและชั่วโมงทำงาน
+    if repair_total > 0 and work_total <= 0:
+        warnings.append("ไม่มีบันทึกชั่วโมงทำงาน จึงคิดต้นทุนซ่อม/ชม. ไม่ได้ แสดงเฉพาะค่าซ่อมรายเดือน")
+    elif outside:
+        warnings.append(
+            f"ค่าซ่อมเดือน {', '.join(month_label(*k) for k in outside)}"
+            f" ({sum(repair[k] for k in outside):,.0f} บาท) อยู่นอกช่วงที่มีชั่วโมงทำงาน"
+            f" ({month_label(*worked[0])}–{month_label(*worked[-1])})"
+            " จึงไม่นำมาคิดต้นทุนซ่อม/ชม."
+        )
+    gaps = [k for k in _month_range(worked[0], worked[-1]) if not work.get(k)] if worked else []
+    if gaps:
+        warnings.append(
+            f"ไม่มีชั่วโมงทำงานเดือน {', '.join(month_label(*k) for k in gaps)}"
+            " (ไม่ได้ใช้งานหรือไม่ได้ลงบันทึก) ต้นทุนซ่อม/ชม. อาจคลาดเคลื่อน"
+        )
     return {
         "car": {
             "car_id": car.id,
@@ -182,7 +204,8 @@ def build_car_history(user, car_id, branch_company_id, now=None):
         "totals": {
             "repair_total": repair_total,
             "work_total": work_total,
-            "repair_cost_per_hr": repair_total / work_total if work_total > 0 else None,
+            "repair_cost_per_hr": rated_repair / work_total if work_total > 0 else None,
+            "rated_repair_total": rated_repair,
             "ticket_count": len(tickets),
             "breakdown_count": sum(1 for t in tickets if t["ma_type"] == MA_TYPE_BREAKDOWN)
             + doc_breakdown_count,
@@ -209,4 +232,17 @@ def build_car_history(user, car_id, branch_company_id, now=None):
         "doc_jobs": doc_jobs,
         # งานที่ทำจากบันทึกการใช้รถ แยกตามแผนกค่าใช้จ่าย (ทุกช่วงที่ sync มา)
         "jobs": build_jobs(car_filter),
+        "chart_warnings": {
+            k: v
+            for k, v in {
+                "repair_work": warnings,
+                "tickets": [
+                    f"ไม่มีใบแจ้งซ่อม จึงนับจากใบจ่ายอะไหล่แทน (ซ่อม {doc_breakdown_count} · PM"
+                    f" {doc_pm_count} ครั้ง) แยก PM กับซ่อมจากชื่องาน อาจคลาดเคลื่อน"
+                ]
+                if doc_breakdown_count + doc_pm_count
+                else [],
+            }.items()
+            if v
+        },
     }

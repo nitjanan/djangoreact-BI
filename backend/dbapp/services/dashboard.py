@@ -16,8 +16,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from functools import reduce
 
-from django.db.models import Avg, Case, Count, F, FloatField, Max, Q, Sum, Value, When
-from django.db.models.expressions import ExpressionWrapper
+from django.db.models import Avg, Count, F, FloatField, Max, Q, Sum, Value
 from django.db.models.functions import Coalesce
 
 from dbapp.models import (
@@ -36,6 +35,7 @@ from dbapp.models import (
     SummaryWork,
     UserProfile,
 )
+from dbapp.services.fuel_km import trusted_sum
 from dbapp.services.insights import FUEL_PER_HOUR, FUEL_PER_KM, build_insights
 
 ALL_COMPANIES = "ALL"
@@ -535,7 +535,7 @@ def merges_companies(company_code, car_dep_id, company_ids):
 
 # ค่าดิบที่บวกกันได้ (ค่าอัตราส่วนคำนวณใหม่หลังรวม)
 _RAW_SUMS = (
-    "repair_total", "oil_total", "km_total", "km_liters",
+    "repair_total", "oil_total", "km_total", "km_liters", "km_rated",
     "work_total", "work_days", "failure_count", "ma_hours", "ma_capacity",
 )  # fmt: skip
 _RAW_ONLY = ("work_days", "durations", "spans", "ma_hours", "ma_capacity")
@@ -623,6 +623,7 @@ def car_table_raw(car_dep_id, year, company_ids, car_type_id, months=range(1, 13
                 "oil_total": 0.0,
                 "km_total": 0.0,
                 "km_liters": 0.0,
+                "km_rated": 0.0,
                 "work_total": 0.0,
                 "work_days": 0.0,
                 "ma_hours": 0.0,
@@ -646,21 +647,17 @@ def car_table_raw(car_dep_id, year, company_ids, car_type_id, months=range(1, 13
         .annotate(
             oil_total=Sum("sum_liter"),
             km_total=Sum("sum_km"),
-            # ลิตรเฉพาะเดือนที่มีเลขไมล์ เดือนที่เติมน้ำมันแต่ไม่ได้บันทึกไมล์จะไม่ทำให้ ลิตร/กม. สูงเกินจริง
-            km_liters=Sum(
-                Case(
-                    When(sum_km__gt=0, then=F("sum_liter")),
-                    default=Value(0),
-                    output_field=FloatField(),
-                ),
-                output_field=FloatField(),
-            ),
+            # ลิตร/กม. คิดเฉพาะเดือนที่เลขไมล์เชื่อได้ (ดู fuel_km) เดือนที่ไม่ได้บันทึกไมล์
+            # หรือบันทึกแค่ช่วงสั้น ๆ จะไม่ทำให้ ลิตร/กม. สูงเกินจริง
+            km_liters=trusted_sum("sum_liter"),
+            km_rated=trusted_sum("sum_km"),
         )
     ):
         row = ensure_row(item)
         row["oil_total"] = float(item["oil_total"] or 0)
         row["km_total"] = float(item["km_total"] or 0)
         row["km_liters"] = float(item["km_liters"] or 0)
+        row["km_rated"] = float(item["km_rated"] or 0)
 
     # ชั่วโมงทำงาน: รถบรรทุก/ยานพาหนะใช้เวลางานในบันทึกการใช้รถ (SummaryCarJob)
     # วันที่ทำงาน (count_diff_time) มาจาก SummaryWork เสมอ
@@ -767,7 +764,7 @@ def finish_car_table(raw_rows, car_dep_id, merge_companies=False):
         row["avg_work_per_day"] = work_total / work_days if work_days > 0 else 0.0
         row["fuel_rate"] = row["oil_total"] / work_total if work_total > 0 else 0.0
         row["repair_cost_per_hr"] = row["repair_total"] / work_total if work_total > 0 else 0.0
-        row["liter_per_km"] = row["km_liters"] / row["km_total"] if row["km_total"] > 0 else 0.0
+        row["liter_per_km"] = row["km_liters"] / row["km_rated"] if row["km_rated"] > 0 else 0.0
         row["mtbf"] = cal_mtbf(work_total, row["failure_count"])
         row["mttr"] = cal_mean(raw["durations"])
         row["downtime_hours"] = sum(h for _, h in merge_spans(raw["spans"]))
@@ -778,12 +775,14 @@ def finish_car_table(raw_rows, car_dep_id, merge_companies=False):
     oil_sum = sum(r["oil_total"] for r in table_rows)
     km_sum = sum(r["km_total"] for r in table_rows)
     km_liters_sum = sum(r.pop("km_liters", 0.0) for r in table_rows)
+    km_rated_sum = sum(r["km_rated"] for r in table_rows)
     repair_sum = sum(r["repair_total"] for r in table_rows)
     failure_sum = sum(r["failure_count"] for r in table_rows)
-    # เครื่องจักรโรงโม่: มีชั่วโมงเฉพาะรถที่จับคู่กับ webweight ต้นทุน/ชม. และ ลิตร/ชม. จึงคิดเฉพาะรถที่มีชั่วโมง
-    # ไม่งั้นค่าซ่อม/น้ำมันของรถที่ไม่มีชั่วโมงถูกหารด้วยชั่วโมงของคันอื่น (แผนกอื่นคิดแบบเดิม)
-    hours_only = car_dep_id == MILL_CAR_DEP
-    rated = [r for r in table_rows if r["work_total"] > 0] if hours_only else table_rows
+    # ต้นทุน/ชม. และ ลิตร/ชม. คิดเฉพาะรถที่มีชั่วโมงทำงาน (ทุกแผนก)
+    # ไม่งั้นค่าซ่อม/น้ำมันของรถที่ไม่มีชั่วโมงถูกหารด้วยชั่วโมงของคันอื่น ตัวเลขสูงเกินจริง
+    # (เครื่องจักรโรงโม่มีชั่วโมงเฉพาะรถที่จับคู่ webweight, แผนกอื่นบางคันไม่ได้ลงบันทึกการใช้รถ)
+    hours_only = True
+    rated = [r for r in table_rows if r["work_total"] > 0]
     rated_repair = sum(r["repair_total"] for r in rated)
     rated_oil = sum(r["oil_total"] for r in rated)
 
@@ -797,7 +796,7 @@ def finish_car_table(raw_rows, car_dep_id, merge_companies=False):
         "oil_total": oil_sum,
         "fuel_rate": rated_oil / work_sum if work_sum > 0 else 0,
         "km_total": km_sum,
-        "liter_per_km": km_liters_sum / km_sum if km_sum > 0 else 0,
+        "liter_per_km": km_liters_sum / km_rated_sum if km_rated_sum > 0 else 0,
         "repair_total": repair_sum,
         "repair_cost_per_hr": rated_repair / work_sum if work_sum > 0 else 0,
         "hours_only": hours_only,
@@ -838,6 +837,7 @@ def build_branch_compare(car_rows):
                 "branch_company_name": r["branch_company_name"] or UNKNOWN,
                 "car_count": 0,
                 "repair_total": 0.0,
+                "_rated_repair": 0.0,
                 "work_total": 0.0,
                 "failure_count": 0,
                 "downtime_hours": 0.0,
@@ -846,6 +846,8 @@ def build_branch_compare(car_rows):
         )
         b["car_count"] += 1
         b["repair_total"] += r["repair_total"]
+        if r["work_total"] > 0:  # ต้นทุน/ชม. คิดเฉพาะรถที่มีชั่วโมง (เหมือนแถวรวมของตารางรถ)
+            b["_rated_repair"] += r["repair_total"]
         b["work_total"] += r["work_total"]
         b["failure_count"] += r["failure_count"]
         b["downtime_hours"] += r["downtime_hours"]
@@ -855,8 +857,9 @@ def build_branch_compare(car_rows):
     result = []
     for b in branches.values():
         ma = b.pop("_ma")
+        rated_repair = b.pop("_rated_repair")
         work = b["work_total"]
-        b["repair_cost_per_hr"] = b["repair_total"] / work if work > 0 else None
+        b["repair_cost_per_hr"] = rated_repair / work if work > 0 else None
         b["percent_ma"] = cal_mean(ma)
         b["mtbf"] = cal_mtbf(work, b["failure_count"])
         result.append(b)
@@ -931,10 +934,22 @@ def build_unmatched(year, company_ids, months=range(1, 13)):
     }
 
 
-def merge_unmatched_months(by_month, year, company_ids, by_car, months=range(1, 13)):
-    """เพิ่มค่าซ่อมที่จับคู่กับรถไม่ได้เข้าไปในยอดรายเดือน
+def merge_unmatched_months(
+    by_month,
+    year,
+    company_ids,
+    by_car,
+    months=range(1, 13),
+    field="repair_amount",
+    key="amount_sum",
+    blank=None,
+):
+    """เพิ่มยอดที่จับคู่กับรถไม่ได้เข้าไปในยอดรายเดือน
 
+    ค่าเริ่มต้น = ค่าซ่อม (repair_amount -> amount_sum)
+    น้ำมัน: field="oil_qty", key="sum_liter_sum"
     by_car: กรองประเภท/ยี่ห้อรถอยู่ ไม่รวม เพราะไม่รู้ว่าเป็นรถแบบไหน
+    blank: ช่องอื่นของแถวเดือนที่เพิ่มใหม่ (เดือนที่มีแต่รายการที่จับคู่ไม่ได้)
     """
     if by_car:
         return by_month
@@ -944,14 +959,18 @@ def merge_unmatched_months(by_month, year, company_ids, by_car, months=range(1, 
             **period_filter(year, months), branch_company_id__in=company_ids
         )
         .values("month")
-        .annotate(amount_sum=Sum("repair_amount"))
+        .annotate(value=Sum(field))
     )
     for r in extra:
+        value = float(r["value"] or 0)
+        if not value:
+            continue  # เดือนที่มีแต่ค่าซ่อม ไม่ต้องเพิ่มแท่งน้ำมัน 0 ลิตร (และกลับกัน)
         month = int(r["month"])
         row = totals.setdefault(
-            month, {"month": month, "month_th": MONTHS_TH[month - 1], "amount_sum": 0}
+            month,
+            {"month": month, "month_th": MONTHS_TH[month - 1], key: 0, **(blank or {})},
         )
-        row["amount_sum"] = float(row["amount_sum"] or 0) + float(r["amount_sum"] or 0)
+        row[key] = float(row[key] or 0) + value
     return [totals[m] for m in sorted(totals)]
 
 
@@ -995,31 +1014,45 @@ def build_compare(
     )
     has_data = bool(totals["repair_total"] or totals["work_total"] or totals["failure_count"])
     repair_total = totals["repair_total"]
+    oil_total = totals["oil_total"]
     if include_unmatched:
-        repair_total += build_unmatched(year, company_ids, months)["repair_total"]
+        unmatched = build_unmatched(year, company_ids, months)
+        repair_total += unmatched["repair_total"]
+        oil_total += unmatched["oil_total"]
     return {
         "year": year,
         "month_from": months[0],
         "month_to": months[-1],
         "has_data": has_data,
         "repair_total": repair_total,
+        "oil_total": oil_total,
         "totals": totals if has_data else None,
     }
 
 
-def monthly_avg(car_dep_id, chart_filter):
+def monthly_avg(car_dep_id, chart_filter, unmatched_filter=None):
     """ค่าเฉลี่ยต่อเดือนของกราฟรายเดือน (ค่าซ่อม, ลิตร, ชั่วโมงทำงาน) ตามตัวกรองของกราฟ
 
     เฉลี่ยเฉพาะเดือนที่มีข้อมูล (เหมือนเส้นเฉลี่ยของปีที่เลือก) ไม่มีข้อมูลเลย = None
+    unmatched_filter: แท็บอื่นๆ รวมค่าซ่อม/น้ำมันที่จับคู่กับรถไม่ได้ด้วย (เหมือนแท่งของปีที่เลือก)
     """
 
-    def avg(rows):
-        values = [float(v or 0) for v in rows]
-        values = [v for v in values if v]
+    def avg(months):
+        values = [v for v in months.values() if v]
         return sum(values) / len(values) if values else None
 
-    def by_month(queryset, field):
-        return queryset.values("month").annotate(v=Sum(field)).values_list("v", flat=True)
+    def by_month(queryset, field, into=None):
+        into = into if into is not None else defaultdict(float)
+        for month, v in queryset.values("month").annotate(v=Sum(field)).values_list("month", "v"):
+            into[int(month)] += float(v or 0)
+        return into
+
+    repair = by_month(SummaryRepair.objects.filter(**chart_filter), "amount")
+    oil = by_month(SummaryOil.objects.filter(**chart_filter), "sum_liter")
+    if unmatched_filter is not None:
+        unmatched = SummaryUnmatched.objects.filter(**unmatched_filter)
+        by_month(unmatched, "repair_amount", repair)
+        by_month(unmatched, "oil_qty", oil)
 
     work = (
         SummaryCarJob.objects.filter(**chart_filter)
@@ -1027,8 +1060,8 @@ def monthly_avg(car_dep_id, chart_filter):
         else summary_work(car_dep_id, **chart_filter)
     )
     return {
-        "repair": avg(by_month(SummaryRepair.objects.filter(**chart_filter), "amount")),
-        "oil": avg(by_month(SummaryOil.objects.filter(**chart_filter), "sum_liter")),
+        "repair": avg(repair),
+        "oil": avg(oil),
         "work": avg(by_month(work, "hours")),
     }
 
@@ -1169,16 +1202,9 @@ def build_dashboard(user, filters: DashboardFilters, today=None, now=None):
         .values("month", "month_th")
         .annotate(
             sum_liter_sum=Coalesce(Sum("sum_liter"), Value(0), output_field=FloatField()),
-            sum_km_sum=Coalesce(Sum("sum_km"), Value(0), output_field=FloatField()),
-        )
-        .annotate(
-            real_liter_per_km=Case(
-                When(sum_km_sum=0, then=Value(0.0)),
-                default=ExpressionWrapper(
-                    F("sum_liter_sum") / F("sum_km_sum"), output_field=FloatField()
-                ),
-                output_field=FloatField(),
-            )
+            # ลิตร/กม. รายเดือน คิดเฉพาะแถวที่เลขไมล์เชื่อได้ (ดู fuel_km)
+            rated_liter=Coalesce(trusted_sum("sum_liter"), Value(0), output_field=FloatField()),
+            rated_km=Coalesce(trusted_sum("sum_km"), Value(0), output_field=FloatField()),
         )
         .order_by("month")
     )
@@ -1204,7 +1230,7 @@ def build_dashboard(user, filters: DashboardFilters, today=None, now=None):
             item["total_mile"] = job_hours.pop(int(item["month"]), 0.0)
         for month, hours in job_hours.items():
             work_by_month.append(
-                {"month": month, "month_th": None, "car_dep": car_dep_id,
+                {"month": month, "month_th": MONTHS_TH[int(month) - 1], "car_dep": car_dep_id,
                  "total_mile": hours, "total_time": 0}
             )  # fmt: skip
         work_by_month.sort(key=lambda i: int(i["month"]))
@@ -1220,7 +1246,8 @@ def build_dashboard(user, filters: DashboardFilters, today=None, now=None):
         else {}
     )
     ma_by_month = defaultdict(list)
-    for months_work in work_by_car_month(car_dep_id, base_filter).values():
+    ma_cells = work_by_car_month(car_dep_id, base_filter)
+    for months_work in ma_cells.values():
         for cell in months_work:
             ma_by_month[int(cell[1])].append(cell)
 
@@ -1231,18 +1258,43 @@ def build_dashboard(user, filters: DashboardFilters, today=None, now=None):
             car_dep_id, ma_by_month.get(int(item["month"]), []), plan
         )
         work_hours.append(round(total_mile, 2))
-        work_percent.append(round(hours / capacity * 100, 2) if capacity > 0 else 0)
+        # ไม่มีชั่วโมงเต็มให้เทียบ (ไม่มีแผน/วันทำงาน) = คิด %MA ไม่ได้ ไม่ใช่ 0%
+        work_percent.append(round(hours / capacity * 100, 2) if capacity > 0 else None)
 
-    # แท็บอื่นๆ (ไม่ได้เลือกคันเดียว): รวมค่าซ่อมที่จับคู่กับรถไม่ได้ในยอดรายเดือนด้วย
+    # แท็บอื่นๆ (ไม่ได้เลือกคันเดียว): รวมค่าซ่อม/น้ำมันที่จับคู่กับรถไม่ได้ในยอดรายเดือนด้วย
     # (ยอดในตารางรถยังเป็นของรถจริงเท่านั้น หน้าเว็บบวกยอดรวมเองที่แผงหัว)
+    # น้ำมันส่วนนี้ไม่มีเลขไมล์ จึงไม่เข้า rated_liter/rated_km (ลิตร/กม. คิดจากรถจริงเท่านั้น)
     unmatched = {"rows": [], "repair_total": 0.0, "oil_total": 0.0}
     if is_other and not selected_car:
         unmatched = build_unmatched(filters.year, company_ids, months)
+        by_car_filter = car_type is not None or narrowed
         by_month = merge_unmatched_months(
-            by_month, filters.year, company_ids, car_type is not None or narrowed, months
+            by_month, filters.year, company_ids, by_car_filter, months
+        )
+        oil_by_month = merge_unmatched_months(
+            oil_by_month,
+            filters.year,
+            company_ids,
+            by_car_filter,
+            months,
+            field="oil_qty",
+            key="sum_liter_sum",
+            blank={"rated_liter": 0.0, "rated_km": 0.0},
         )
 
     repair_by_month = {int(i["month"]): float(i["amount_sum"] or 0) for i in by_month}
+    # ต้นทุนซ่อม/ชม. รายเดือน: ค่าซ่อมเฉพาะรถที่มีชั่วโมงทำงานในเดือนนั้น
+    # (ค่าซ่อมของคันที่ไม่มีชั่วโมงไม่ไปหารกับชั่วโมงของคันอื่น)
+    worked = {
+        (car, branch, int(month))
+        for (car, _), cells in ma_cells.items()
+        for branch, month, hours, _days in cells
+        if hours > 0
+    }
+    rated_repair_by_month = defaultdict(float)
+    for r in repairs.values("car_id", "branch_company_id", "month").annotate(v=Sum("amount")):
+        if (r["car_id"], r["branch_company_id"], int(r["month"])) in worked:
+            rated_repair_by_month[int(r["month"])] += float(r["v"] or 0)
     work_by_month_map = {int(i["month"]): float(i["total_mile"] or 0) for i in work_by_month}
 
     def amounts(rows):
@@ -1311,7 +1363,11 @@ def build_dashboard(user, filters: DashboardFilters, today=None, now=None):
             "oil_by_month": {
                 "labels": [_label(r["month_th"]) for r in oil_by_month],
                 "liters": [float(r["sum_liter_sum"]) for r in oil_by_month],
-                "liter_per_km": [float(r["real_liter_per_km"] or 0) for r in oil_by_month],
+                # เดือนที่ไม่มีเลขไมล์ที่เชื่อได้ = คิดไม่ได้ (None) ไม่ใช่ 0
+                "liter_per_km": [
+                    float(r["rated_liter"]) / float(r["rated_km"]) if r["rated_km"] else None
+                    for r in oil_by_month
+                ],
             },
             "work_by_month": {
                 "labels": [_label(r["month_th"]) for r in work_by_month],
@@ -1321,6 +1377,7 @@ def build_dashboard(user, filters: DashboardFilters, today=None, now=None):
             "repair_vs_work": {
                 "labels": [MONTHS_TH[m - 1] for m in months],
                 "repair": [repair_by_month.get(m, 0) for m in months],
+                "rated_repair": [rated_repair_by_month.get(m, 0) for m in months],
                 "work": [work_by_month_map.get(m, 0) for m in months],
             },
         },
@@ -1356,7 +1413,16 @@ def build_dashboard(user, filters: DashboardFilters, today=None, now=None):
     # เทียบสาขา: เฉพาะตอนดูหลายบริษัทและไม่ได้เลือกคันเดียว
     # เส้นเฉลี่ยปีก่อนบนกราฟรายเดือน: ตัวกรองเดียวกับกราฟ (รวมรถที่เลือก) แต่เป็นปีก่อน
     result["compare"]["monthly_avg"] = monthly_avg(
-        car_dep_id, {**base_filter, "year": filters.year - 1}
+        car_dep_id,
+        {**base_filter, "year": filters.year - 1},
+        unmatched_filter=(
+            {
+                **period_filter(filters.year - 1, months),
+                "branch_company_id__in": company_ids,
+            }
+            if is_other and not selected_car and car_type is None and not narrowed
+            else None
+        ),
     )
     result["branch_compare"] = (
         build_branch_compare(company_rows) if len(company_ids) > 1 and not selected_car else []
@@ -1390,15 +1456,170 @@ def build_dashboard(user, filters: DashboardFilters, today=None, now=None):
         p["stkcod"] for t in parts["by_type"] for p in t["top"]
     }
     result["part_prices"] = build_part_prices(base_filter, filters.year, months, top_codes)
+    quality = data_quality_counts(filters.year, company_ids, is_other, unmatched)
     result["insights"] = build_insights(
         result,
         partial_last_month=partial_last_month,
-        **data_quality_counts(filters.year, company_ids, is_other, unmatched),
+        **quality,
         noun=noun,
         fuel=fuel,
     )
+    result["chart_warnings"] = dashboard_chart_warnings(
+        result,
+        noun=noun,
+        fuel=fuel,
+        partial_last_month=partial_last_month,
+        today=today,
+        unmatched_total=0.0 if is_other else quality["unmatched_total"],
+        invalid_work_months=invalid_work_months(car_dep_id, base_filter),
+    )
     result["last_synced_at"] = last_synced_at()
     return result
+
+
+def _month_list(labels):
+    return ", ".join(labels)
+
+
+def invalid_work_months(car_dep_id, base_filter):
+    """จำนวนแถวรถ-เดือนที่เลขหน้าปัดเป็นไปไม่ได้ (ไม่นับชั่วโมงทั้งเดือน ดู VALID_WORK)"""
+    if car_dep_id in JOB_HOURS_CAR_DEPS or car_dep_id == MILL_CAR_DEP:
+        return 0
+    return SummaryWork.objects.filter(**base_filter).exclude(VALID_WORK).count()
+
+
+def dashboard_chart_warnings(
+    result, noun, fuel, partial_last_month, today, unmatched_total=0.0, invalid_work_months=0
+):
+    """ข้อมูลไม่พอของแต่ละกราฟ {กราฟ: [ข้อความ]} แสดงในกรอบสีเหลืองของกราฟนั้น"""
+    from dbapp.services.forecast import BASE_MONTHS
+    from dbapp.services.insights import MIN_CARS_TO_COMPARE, TREND_MONTHS
+
+    out = defaultdict(list)
+    rows = result["car_table"]["rows"]
+    charts = result["charts"]
+    rel = result["reliability"]
+    selected = result["selected_car"] is not None
+    filters = result["filters"]
+    month_to = filters["month_to"]
+    full = month_to - filters["month_from"] + 1 - (1 if partial_last_month else 0)
+    current = MONTHS_TH[month_to - 1]
+    prev_year = result["compare"]["year"] + BUDDHIST_ERA_OFFSET
+    no_prev = not result["compare"]["has_data"]
+
+    # ---- ค่าซ่อมรายเดือน
+    repair = out["repair_by_month"]
+    if partial_last_month:
+        repair.append(f"{current}ยังไม่จบเดือน เอกสารค่าซ่อมส่วนใหญ่เข้าปลายเดือน ยอดจึงต่ำกว่าจริง")
+    if result["forecast"] is None and filters["year"] == today.year and month_to == today.month:
+        repair.append(
+            f"มีเดือนที่จบแล้ว {max(full, 0)} เดือน (ต้องมีอย่างน้อย {BASE_MONTHS}) จึงยังคาดการณ์"
+            "เดือนนี้และเดือนหน้าไม่ได้ แสดงเฉพาะยอดรายเดือน"
+        )
+    if full < TREND_MONTHS + 2:
+        repair.append(
+            f"มีเดือนที่จบแล้ว {max(full, 0)} เดือน ไม่พอดูแนวโน้ม (ต้องมีอย่างน้อย {TREND_MONTHS + 2})"
+            " แสดงเฉพาะยอดรายเดือน"
+        )
+    if no_prev:
+        repair.append(f"ไม่มีข้อมูลปี {prev_year} ช่วงเดียวกัน จึงไม่มีเส้นเฉลี่ยปีก่อน")
+
+    # ---- ต้นทุนซ่อม/ชม. รายเดือน
+    rvw = charts["repair_vs_work"]
+    cost = out["cost_per_hour"]
+    no_work = [
+        label for label, r, w in zip(rvw["labels"], rvw["repair"], rvw["work"]) if r > 0 and w <= 0
+    ]
+    if no_work:
+        cost.append(f"เดือน {', '.join(no_work)} มีค่าซ่อมแต่ไม่มีชั่วโมงทำงาน จึงคิดต้นทุน/ชม. ไม่ได้")
+    left_out = sum(
+        r - rated for r, rated, w in zip(rvw["repair"], rvw["rated_repair"], rvw["work"]) if w > 0
+    )
+    if left_out > 0:
+        cost.append(
+            f"ค่าซ่อม {left_out:,.0f} บาท เป็นของ{noun}ที่ไม่มีชั่วโมงทำงานในเดือนนั้น"
+            " ไม่นำมาคิด (คิดเฉพาะคันที่มีชั่วโมง)"
+        )
+
+    # ---- ค่าซ่อมแยกประเภท / แยกรถ
+    if unmatched_total > 0:
+        out["repair_breakdown"].append(
+            f"ค่าซ่อม {unmatched_total:,.0f} บาท ยังไม่รู้ว่าเป็นของ{noun}คันไหน จึงไม่อยู่ในกราฟนี้ (ดูในแท็บอื่นๆ)"
+        )
+
+    # ---- ชั่วโมง/อายุเทียบต้นทุน (กราฟจุด)
+    if not selected:
+        no_hours = [r for r in rows if r["work_total"] <= 0 and r["repair_total"] > 0]
+        if no_hours:
+            out["scatter"].append(
+                f"{len(no_hours)} จาก {len(rows)} คันมีค่าซ่อมแต่ไม่มีชั่วโมงทำงาน"
+                " คิดต้นทุน/ชม. ไม่ได้ จึงไม่อยู่ในกราฟ"
+            )
+        rated = [r for r in rows if r["work_total"] > 0 and r["repair_total"] > 0]
+        if 0 < len(rated) < MIN_CARS_TO_COMPARE:
+            out["scatter"].append(
+                f"มี{noun}ที่คิดต้นทุน/ชม. ได้แค่ {len(rated)} คัน (น้อยกว่า {MIN_CARS_TO_COMPARE})"
+                " ยังเทียบกับคันส่วนใหญ่ไม่ได้"
+            )
+
+    # ---- น้ำมันรายเดือน
+    o = charts["oil_by_month"]
+    oil = out["oil_by_month"]
+    if fuel["field"] == "liter_per_km":
+        no_km = [
+            label
+            for label, lt, k in zip(o["labels"], o["liters"], o["liter_per_km"])
+            if lt and k is None
+        ]
+        if no_km:
+            oil.append(f"ลิตร/กม. เดือน {', '.join(no_km)} คิดไม่ได้ (มีน้ำมันแต่เลขไมล์ไม่ครบ) เส้นจึงขาดช่วง")
+    if partial_last_month:
+        oil.append(f"{current}ยังไม่จบเดือน ยอดน้ำมันยังไม่ครบ")
+    if no_prev:
+        oil.append(f"ไม่มีข้อมูลปี {prev_year} ช่วงเดียวกัน จึงไม่มีเส้นเฉลี่ยปีก่อน")
+
+    # ---- ชั่วโมงทำงานรายเดือน + %MA
+    w = charts["work_by_month"]
+    work = out["work_by_month"]
+    no_ma = [label for label, h, p in zip(w["labels"], w["hours"], w["percent"]) if h and p is None]
+    if no_ma:
+        work.append(f"%MA เดือน {', '.join(no_ma)} คิดไม่ได้ (ไม่มีชั่วโมงแผน/วันทำงานให้เทียบ) เส้นจึงขาดช่วง")
+    if invalid_work_months:
+        work.append(
+            f"เลขหน้าปัด {invalid_work_months} รายการ ({noun}-เดือน) เป็นไปไม่ได้ (ติดลบหรือเกิน 24 ชม./วัน)"
+            " ไม่นับชั่วโมงของเดือนนั้น ยอดจึงต่ำกว่าจริง"
+        )
+    if partial_last_month:
+        work.append(f"{current}ยังไม่จบเดือน ชั่วโมงยังไม่ครบ")
+    if no_prev:
+        work.append(f"ไม่มีข้อมูลปี {prev_year} ช่วงเดียวกัน จึงไม่มีเส้นเฉลี่ยปีก่อน")
+
+    # ---- ความน่าเชื่อถือ (จำนวนครั้งที่เสีย / เวลาซ่อม / downtime)
+    no_time = rel["failure_count"] - rel["repair_closed"]
+    if no_time > 0:
+        parts = []
+        if rel["doc_failure_count"]:
+            parts.append(f"{rel['doc_failure_count']} ครั้งนับจากใบจ่ายอะไหล่ที่ไม่มีใบแจ้งซ่อม")
+        open_count = no_time - rel["doc_failure_count"]
+        if open_count > 0:
+            parts.append(f"{open_count} ใบยังไม่ปิดงาน")
+        text = (
+            f"การเสีย {no_time} จาก {rel['failure_count']} ครั้งไม่มีเวลาซ่อม ({', '.join(parts)})"
+            " จึงไม่นับในเวลาซ่อมเฉลี่ยและ Downtime"
+        )
+        out["reliability_trend"].append(text)
+        out["downtime"].append(text)
+    if full < TREND_MONTHS + 2:
+        out["reliability_trend"].append(
+            f"มีเดือนที่จบแล้ว {max(full, 0)} เดือน ไม่พอดูแนวโน้ม (ต้องมีอย่างน้อย {TREND_MONTHS + 2})"
+        )
+    if rel["doc_pm_count"] or rel["doc_failure_count"]:
+        out["pm_vs_breakdown"].append(
+            f"บาง{noun}ไม่มีใบแจ้งซ่อม จึงนับจากใบจ่ายอะไหล่แทน"
+            f" (ซ่อม {rel['doc_failure_count']} · PM {rel['doc_pm_count']} ครั้ง)"
+            " แยก PM กับซ่อมจากชื่องาน อาจคลาดเคลื่อน"
+        )
+    return {k: v for k, v in out.items() if v}
 
 
 # ตารางสรุปที่ sync ลบแล้วสร้างใหม่ทุกครั้ง: created_at ล่าสุด = เวลาที่ดึงข้อมูลจาก webstock ครั้งล่าสุด

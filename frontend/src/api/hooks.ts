@@ -167,6 +167,8 @@ export type PoSpendMine = {
   machines: number[]
   drivers: PoSpendDriver[]
   nf_med: number
+  /** จำนวนเดือนที่ใช้หาค่าปกติ (น้อยกว่า 3 = ข้อมูลไม่พอ ไม่มีแท็กยอดพุ่ง) */
+  baseline_months: number
   total: number
 }
 export type PoSpendInsight = {
@@ -174,6 +176,10 @@ export type PoSpendInsight = {
   title: string
   detail: string
   hint: string
+  /** ตัวเลขเด่นสั้น ๆ เช่น "7.52 ล้าน", "+8%" */
+  value: string
+  /** สิ่งที่ตัวเลขเทียบ เช่น "ปกติ 0.26 ล้าน" */
+  value_note: string
   mine: string | null
   section: string | null
 }
@@ -189,7 +195,11 @@ export type PoSpend = {
   types: PoSpendType[]
   mines: PoSpendMine[]
   market: (number | null)[]
+  /** เวลาอัปเดตข้อมูลจาก webstock ล่าสุด (ISO) */
+  last_synced_at: string | null
   insights: PoSpendInsight[]
+  /** ข้อมูลไม่พอของแต่ละกราฟ {กราฟ: [ข้อความ]} */
+  chart_warnings: Record<string, string[]>
 }
 
 export function usePoSpend(

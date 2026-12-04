@@ -80,6 +80,7 @@ export function OeeWaterfall({ data }: { data: Mills }) {
     >
       <ChartCard
         title={site ? `เวลาหายไปไหน: ${site.name}` : 'เวลาหายไปไหน: ทุกโรงโม่'}
+        warnKey="waterfall"
         unit="ชั่วโมง"
         description={
           row.effective_hours == null
@@ -204,6 +205,11 @@ export function DailyProduction({ data }: { data: Mills }) {
     >
       <ChartCard
         title={note?.title ?? `ตันผลิตรายวัน: ${mill.name}`}
+        warnings={[
+          noScale > 0 &&
+            `${noScale} จาก ${mill.points.length} วันผลิตไม่มีข้อมูลตาชั่ง (แท่งว่าง) จำนวนวันที่ถึงเป้าคิดเฉพาะวันที่มีตาชั่ง`,
+          scaled.length > 0 && withGoal === 0 && 'ยังไม่ได้ตั้งเป้ารายวันใน webweight จึงเทียบกับเป้าไม่ได้',
+        ]}
         unit="ตัน"
         aside={note && <DecisionAside note={note} />}
         description={`${note ? 'แท่งสีส้ม = ต่ำกว่าเป้า · ' : ''}เส้นประ = เป้ารายวัน · เส้นแนวนอน = ค่าเฉลี่ย${noScale ? ` · ${noScale} วันไม่มีน้ำหนักตาชั่ง (ช่องว่าง)` : ''}`}

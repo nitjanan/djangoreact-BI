@@ -28,6 +28,10 @@ import { useExportFilters, useFuel, useNoun, type Fuel } from './export-context'
 
 type Metrics = CarRow | Schemas['CarTotals']
 
+/** อัตราเชื้อเพลิงคิดไม่ได้: ลิตร/ชม. ไม่มีชั่วโมง, ลิตร/กม. ไม่มีเลขไมล์ที่เชื่อได้ (backend ส่ง 0 มา) */
+const rateMissing = (r: Metrics, field: 'fuel_rate' | 'liter_per_km') =>
+  field === 'fuel_rate' ? r.work_total <= 0 : r.oil_total > 0 && !r.liter_per_km
+
 /** ตัดช่องว่าง/ขีดออก ให้พิมพ์ทะเบียน "1ตญ2871" แล้วเจอ "1ตญ-2871" */
 const normalize = (s: string) => s.toLowerCase().replace(/[\s-]/g, '')
 
@@ -84,7 +88,8 @@ const columnsFor = (fuel: Fuel): Column[] => [
   {
     label: 'อัตราเชื้อเพลิง',
     unit: fuel.unit,
-    value: (r) => num(r[fuel.field], 2),
+    // คิดไม่ได้ (ไม่มีชั่วโมง/เลขไมล์ที่เชื่อได้) แสดง - ไม่ใช่ 0
+    value: (r) => (rateMissing(r, fuel.field) ? '-' : num(r[fuel.field], 2)),
     raw: (r) => r[fuel.field],
   },
   {
@@ -96,7 +101,7 @@ const columnsFor = (fuel: Fuel): Column[] => [
   {
     label: 'ต้นทุนซ่อม',
     unit: 'บาท/ชม.',
-    value: (r) => num(r.repair_cost_per_hr, 2),
+    value: (r) => (r.work_total > 0 ? num(r.repair_cost_per_hr, 2) : '-'),
     raw: (r) => r.repair_cost_per_hr,
   },
   {

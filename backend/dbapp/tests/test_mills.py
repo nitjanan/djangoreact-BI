@@ -290,7 +290,8 @@ def test_mill_cost_per_hour_counts_only_cars_with_hours():
     def raw(code, repair, oil, hours):
         return {
             "car_id": code, "branch_company_id": "01", "branch_company_name": "", "code": code,
-            "repair_total": repair, "oil_total": oil, "km_total": 0.0, "km_liters": 0.0,
+            "repair_total": repair, "oil_total": oil, "km_total": 0.0,
+            "km_liters": 0.0, "km_rated": 0.0,
             "work_total": hours, "work_days": 10 if hours else 0, "failure_count": 0,
             "durations": [], "spans": [], "ma_hours": hours, "ma_capacity": 100.0,
         }  # fmt: skip
@@ -304,8 +305,9 @@ def test_mill_cost_per_hour_counts_only_cars_with_hours():
         10000,
     )
 
-    _, heavy = finish_car_table(rows, 3)  # แผนกอื่นคิดแบบเดิม
-    assert (heavy["repair_cost_per_hr"], heavy["hours_only"]) == (100, False)
+    # แผนกอื่นก็คิดเฉพาะรถที่มีชั่วโมง (ค่าซ่อมของคันที่ไม่มีชั่วโมงไม่ไปหารกับชั่วโมงคันอื่น)
+    _, heavy = finish_car_table(rows, 3)
+    assert (heavy["repair_cost_per_hr"], heavy["rated_cars"]) == (10, 1)
 
 
 @pytest.mark.django_db
@@ -423,3 +425,29 @@ def test_mill_machine_last_mile_comes_from_production_machine_items(mills, fm1):
         1250.0,
         date(2026, 1, 4),
     )
+
+
+def test_mill_chart_warnings_go_to_the_affected_charts():
+    from dbapp.services.mills import chart_warnings
+
+    def mill(site, name, **kw):
+        base = {
+            "site_id": site, "name": name, "days": 20, "mapped": True, "scale_ok": True,
+            "scale_coverage": 1.0, "target": 100.0, "shared_with": [],
+        }  # fmt: skip
+        return {**base, **kw}
+
+    mills = [
+        mill("A", "โรง A", mapped=False),
+        mill("B", "โรง B", scale_ok=False, scale_coverage=0.5),
+        mill("C", "โรง C", target=None),
+        mill("D", "โรง D"),
+    ]
+    monthly = [{"site_id": "D", "points": [{"month": 3, "days": 2, "repair": 50_000.0}]}]
+    w = chart_warnings(mills, monthly)
+    assert "โรง A" in w["overview"][0] and "ยังไม่จับคู่รถ" in w["overview"][0]
+    assert any("โรง B 50%" in t for t in w["oee"])
+    assert any("โรง C" in t and "%P" in t for t in w["oee"])
+    assert any("โรง C" in t and "ตันที่หายไป" in t for t in w["losses"])
+    assert w["cost_trend"][-1].endswith("โรง D (มี.ค.)")
+    assert set(w) == {"overview", "cost_trend", "oee", "goal", "losses", "waterfall", "wear_parts"}

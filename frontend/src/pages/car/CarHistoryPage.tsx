@@ -5,6 +5,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router'
 
 import type { Schemas } from '@/api/client'
 import { useCarHistory } from '@/api/hooks'
+import { ChartWarningsContext } from '@/lib/chart-warnings'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -90,6 +91,7 @@ export default function CarHistoryPage() {
       {!data ? (
         company && !history.isError && <Skeleton className="h-64 rounded-2xl" />
       ) : (
+        <ChartWarningsContext.Provider value={data.chart_warnings ?? {}}>
         <NounContext.Provider value={data.car.unit_noun}>
           <ExportFiltersContext.Provider
             value={[
@@ -113,6 +115,7 @@ export default function CarHistoryPage() {
             {data.doc_jobs.length > 0 && <DocJobs jobs={data.doc_jobs} />}
           </ExportFiltersContext.Provider>
         </NounContext.Provider>
+        </ChartWarningsContext.Provider>
       )}
     </main>
   )
@@ -159,7 +162,18 @@ function Totals({ data }: { data: Schemas['CarHistory'] }) {
     >
       <KpiStrip className="xl:grid-cols-6">
         <Kpi label="ค่าซ่อมสะสม" value={num(t.repair_total, 0)} unit="บาท" />
-        <Kpi label="ต้นทุนซ่อมต่อชั่วโมง" value={num(t.repair_cost_per_hr, 2)} unit="บาท/ชม." />
+        <Kpi
+          label="ต้นทุนซ่อมต่อชั่วโมง"
+          value={t.repair_cost_per_hr == null ? '-' : num(t.repair_cost_per_hr, 2)}
+          unit="บาท/ชม."
+          note={
+            t.repair_cost_per_hr == null
+              ? 'ไม่มีชั่วโมงทำงาน คิดไม่ได้'
+              : t.rated_repair_total < t.repair_total
+                ? `คิดจากค่าซ่อม ${num(t.rated_repair_total, 0)} บาท ในช่วงที่มีชั่วโมงทำงาน`
+                : undefined
+          }
+        />
         <Kpi
           label="ใบแจ้งซ่อมทั้งหมด"
           value={num(t.ticket_count, 0)}
@@ -205,6 +219,7 @@ function Monthly({ data }: { data: Schemas['CarHistory'] }) {
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <ChartCard
           title="ค่าซ่อมและชั่วโมงทำงาน"
+          warnKey="repair_work"
           unit="บาท, ชั่วโมง"
           empty={m.labels.length === 0}
           rows={seriesRows(m.labels, costSeries)}
@@ -225,6 +240,7 @@ function Monthly({ data }: { data: Schemas['CarHistory'] }) {
         </ChartCard>
         <ChartCard
           title="ใบแจ้งซ่อม: PM เทียบกับซ่อมเมื่อเสีย"
+          warnKey="tickets"
           description={
             data.totals.doc_breakdown_count + data.totals.doc_pm_count > 0
               ? 'คันนี้ไม่มีใบแจ้งซ่อม: นับครั้งที่เบิกอะไหล่แทน ประเภทการซ่อม "PM" = PM นอกนั้น = ซ่อมเมื่อเสีย (ใบจ่ายวันเดียวกันหรืออ้างใบแจ้งซ่อมเดียวกันนับ 1 ครั้ง)'

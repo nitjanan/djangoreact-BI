@@ -30,6 +30,7 @@ import {
 import { CompareTabs } from "./CompareTabs";
 import { DowntimeTimeline } from "./FleetOps";
 import { HeroPanel } from "./HeroPanel";
+import { ChartWarningsContext } from "@/lib/chart-warnings";
 import { chartAnchorId } from "./chart-anchor";
 import { DecisionSummary } from "./DecisionSummary";
 import { JobsSummary } from "./Jobs";
@@ -198,7 +199,19 @@ export default function DashboardPage() {
       : { pct, better, against: compareLabel(data.compare) };
   };
 
+  // น้ำมันรวม: แท็บ "อื่นๆ" รวมน้ำมันที่จับคู่กับรถไม่ได้ด้วย (ให้ตรงกับกราฟน้ำมันรายเดือน)
+  // เทียบกับ compare.oil_total ที่รวมส่วนนี้ของปีก่อนไว้แล้ว (แท็บอื่น = น้ำมันของรถเท่านั้น)
+  const oilTotal = data && totals ? totals.oil_total + data.unmatched.oil_total : 0;
+  const oilChange: Change | undefined = (() => {
+    if (!data || !prev) return undefined;
+    const pct = pctChange(oilTotal, data.compare.oil_total);
+    return pct === null
+      ? undefined
+      : { pct, better: null, against: compareLabel(data.compare) };
+  })();
+
   return (
+    <ChartWarningsContext.Provider value={data?.chart_warnings ?? {}}>
     <NounContext.Provider value={noun}>
       <FuelContext.Provider value={fuel}>
         <ExportFiltersContext.Provider value={exportFilters}>
@@ -279,8 +292,9 @@ export default function DashboardPage() {
                                     {" "}
                                     · เฉพาะ {num(totals.rated_cars, 0)} จาก{" "}
                                     {num(data.car_table.rows.length, 0)}{" "}
-                                    คันที่มีชั่วโมงเดินเครื่องจาก webweight
-                                    (คันอื่นยังไม่ได้จับคู่โรงโม่)
+                                    {millFocus
+                                      ? "คันที่มีชั่วโมงเดินเครื่องจาก webweight (คันอื่นยังไม่ได้จับคู่โรงโม่)"
+                                      : "คันที่มีชั่วโมงทำงาน"}
                                   </>
                                 )}
                             </>
@@ -311,9 +325,14 @@ export default function DashboardPage() {
                           icon={FuelIcon}
                           tone="var(--chart-4)"
                           label="น้ำมันดีเซลรวม"
-                          change={change("oil_total", null)}
-                          value={num(totals.oil_total, 0)}
+                          change={oilChange}
+                          value={num(oilTotal, 0)}
                           unit="ลิตร"
+                          note={
+                            data.unmatched.oil_total > 0
+                              ? `รวมที่จับคู่รถไม่ได้ ${num(data.unmatched.oil_total, 0)} ลิตร`
+                              : undefined
+                          }
                         />
                         <StatCard
                           icon={Droplets}
@@ -558,6 +577,7 @@ export default function DashboardPage() {
         </ExportFiltersContext.Provider>
       </FuelContext.Provider>
     </NounContext.Provider>
+    </ChartWarningsContext.Provider>
   );
 }
 

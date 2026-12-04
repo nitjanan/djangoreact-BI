@@ -391,7 +391,10 @@ def update_summary_from_api(request):
             status=502,
             content_type="text/plain; charset=utf-8",
         )
-    return HttpResponse(f"update summary from api success{weight_note}")
+    # ล้มบางขั้น: ยังตอบ 200 (ขั้นอื่นได้ข้อมูลแล้ว) แต่บอกชื่อขั้นที่ล้มไว้ท้ายข้อความ
+    failed = [step for step, ok in steps.items() if not ok]
+    failed_note = f"; webstock failed: {', '.join(failed)}" if failed else ""
+    return HttpResponse(f"update summary from api success{failed_note}{weight_note}")
 
 
 class SyncWebweightView(APIView):

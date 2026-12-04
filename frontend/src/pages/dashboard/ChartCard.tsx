@@ -1,6 +1,8 @@
 import { ChevronDown, CircleHelp, FileSpreadsheet } from 'lucide-react'
 import { useId, useState, type ReactNode } from 'react'
 
+import { DataWarnings } from '@/components/DataWarnings'
+import { useChartWarnings } from '@/lib/chart-warnings'
 import { Button } from '@/components/ui/button'
 import { downloadExcel, type ExportTable } from '@/lib/export-excel'
 import { cn } from '@/lib/utils'
@@ -20,6 +22,8 @@ export function ChartCard({
   className,
   actions,
   aside,
+  warnings,
+  warnKey,
   children,
 }: {
   title: string
@@ -37,8 +41,13 @@ export function ChartCard({
   actions?: ReactNode
   /** แผงข้างกราฟ (จอแคบอยู่ใต้กราฟ) เช่น พบ / ควรทำ / วัดผล */
   aside?: ReactNode
+  /** ข้อมูลไม่พอสำหรับกราฟนี้: คิดไม่ได้บางส่วน หรืออาจคลาดเคลื่อน (กรอบสีเหลืองใต้หัวกราฟ) */
+  warnings?: (string | false | null | undefined)[]
+  /** key ใน chart_warnings ของหน้า (ข้อความจาก backend) */
+  warnKey?: string
   children: ReactNode
 }) {
+  const warningList = useChartWarnings(warnKey, warnings)
   const noun = useNoun()
   const filters = useExportFilters()
   const [helpOpen, setHelpOpen] = useState(false)
@@ -102,6 +111,7 @@ export function ChartCard({
           </ul>
         </div>
       )}
+      <DataWarnings warnings={warningList} className="mx-4 mt-2" />
       <div className={cn('min-w-0', aside && !empty && 'grid @4xl:grid-cols-[minmax(0,1fr)_240px]')}>
         <div className="min-w-0 px-2 pb-2">
           {empty ? (

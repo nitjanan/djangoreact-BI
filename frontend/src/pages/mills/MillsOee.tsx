@@ -111,6 +111,7 @@ export function OeeGoal({ data }: { data: Mills }) {
       {view === 'oee' ? (
         <ChartCard
           title={oee?.title ?? 'OEE รายเดือน'}
+          warnKey="oee"
           unit="%"
           actions={toggle}
           description={`${oee ? 'OEE รายเดือน · สีเทา = โรงอื่น · ' : ''}เส้นขาด = เดือนที่ตาชั่งไม่ครบ คิด %P ไม่ได้`}
@@ -124,6 +125,7 @@ export function OeeGoal({ data }: { data: Mills }) {
       ) : (
         <ChartCard
           title={goal?.title ?? 'ผลิตได้ตามเป้า รายเดือน'}
+          warnKey="goal"
           unit="%"
           actions={toggle}
           description={`${goal ? 'ผลิตได้ตามเป้า รายเดือน · สีเทา = โรงอื่น · ' : ''}ตันจริง ÷ เป้ารายวันของวันที่ผลิตและมีตาชั่ง`}
