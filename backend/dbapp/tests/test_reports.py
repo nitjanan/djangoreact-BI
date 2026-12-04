@@ -280,3 +280,50 @@ def test_safe_next_only_allows_internal_paths():
     assert safe_next("/?company=ALL") == "/?company=ALL"
     for bad in ("https://evil.example", "//evil.example", r"/\evil", "", None):
         assert safe_next(bad) == "/"
+
+
+def test_superuser_button_sends_this_month_to_date(fleet, monkeypatch):
+    import dbapp.api.views as views
+
+    class FakeDate(date):
+        @classmethod
+        def today(cls):
+            return date(2026, 12, 4)
+
+    monkeypatch.setattr(views, "date", FakeDate)
+    subscribe("monthly@example.com")
+    subscribe("weekly-only@example.com", monthly=False)
+    api = APIClient()
+    url = "/api/reports/monthly/send/"
+
+    user = User.objects.create_user("boss", password="x")
+    api.force_authenticate(user)
+    assert api.post(url).status_code == 403
+    assert mail.outbox == []
+
+    user.is_superuser = True
+    user.save()
+    res = api.post(url)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["period"] == "สรุปรายงานประจำเดือน ธันวาคม 2569 (ถึง 4 ธ.ค. 2569)"
+    assert body["sent"] == ["monthly@example.com"]
+    assert mail.outbox[0].subject == "[STG] สรุปรายงานประจำเดือน ธันวาคม 2569 (ถึง 4 ธ.ค. 2569)"
+    filename, content, _ = mail.outbox[0].attachments[0]
+    assert filename == "fleet-report-monthly-2026-12-01-to-2026-12-04.pdf"
+    assert content.startswith(b"%PDF")
+
+    # กดซ้ำส่งอีกได้ และไม่บันทึกว่าส่งเดือนนี้แล้ว (รายงานเต็มเดือนวันที่ 1 ม.ค. ยังส่งตามปกติ)
+    assert api.post(url).json()["sent"] == ["monthly@example.com"]
+    assert ReportSubscription.objects.get(email="monthly@example.com").last_monthly_period is None
+
+
+def test_month_to_date_period():
+    from dbapp.reports.period import month_to_date_period
+
+    p = month_to_date_period(date(2026, 12, 4))
+    assert (p.start, p.end) == (date(2026, 12, 1), date(2026, 12, 4))
+    assert (p.prev_start, p.prev_end) == (date(2026, 11, 1), date(2026, 11, 30))
+    assert p.is_partial and p.prev_month == (2026, 11)
+    assert not month_to_date_period(date(2026, 12, 31)).is_partial
+    assert not report_period("monthly", date(2026, 12, 1)).is_partial

@@ -282,6 +282,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reports/monthly/send/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reports_monthly_send_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sync/": {
         parameters: {
             query?: never;
@@ -1868,6 +1884,12 @@ export interface components {
             /** @description token จากลิงก์ในอีเมลรายงาน */
             token: string;
         };
+        SendReportResult: {
+            /** @description ชื่อรายงาน เช่น สรุปรายงานประจำเดือน ธันวาคม 2569 (ถึง 4 ธ.ค. 2569) */
+            period: string;
+            sent: string[];
+            failed: string[];
+        };
         SeriesChart: {
             labels: string[];
             series: number[];
@@ -2428,6 +2450,25 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    reports_monthly_send_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendReportResult"];
                 };
             };
         };

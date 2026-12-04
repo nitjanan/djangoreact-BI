@@ -4,6 +4,7 @@ import {
   Download,
   History,
   Loader2,
+  Mail,
   RotateCcw,
   X,
 } from "lucide-react";
@@ -46,6 +47,8 @@ export function HeroPanel({
   onSync,
   syncingWeight,
   onSyncWeight,
+  sendingReport,
+  onSendReport,
   summary,
 }: {
   companyName: string;
@@ -57,6 +60,8 @@ export function HeroPanel({
   onSync: () => void;
   syncingWeight: boolean;
   onSyncWeight: () => void;
+  sendingReport: boolean;
+  onSendReport: () => void;
   /** แถบตัวเลขสรุปของทุกคันในตัวกรอง (แสดงในแผงหัวใต้ค่าซ่อมรวม) */
   summary?: ReactNode;
 }) {
@@ -296,6 +301,15 @@ export function HeroPanel({
                   <Download />
                 )}
                 อัปเดต webweight
+              </Button>
+              <Button
+                onClick={onSendReport}
+                disabled={sendingReport}
+                title="ส่งรายงานสรุปของเดือนนี้ (วันที่ 1 ถึงวันนี้) เป็น PDF ทางอีเมล ให้ผู้รับรายเดือนที่ตั้งไว้ใน Admin"
+                className="bg-signal text-signal-foreground hover:bg-signal/90"
+              >
+                {sendingReport ? <Loader2 className="animate-spin" /> : <Mail />}
+                ส่งรายงานเดือนนี้
               </Button>
             </>
           )}

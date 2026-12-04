@@ -426,3 +426,29 @@ class SyncBaseView(APIView):
     @extend_schema(request=None, responses=s.SyncResultSerializer)
     def post(self, request):
         return Response({"status": "ok", "result": sync.sync_base_data()})
+
+
+class SendMonthlyReportView(APIView):
+    permission_classes = [IsSuperUser]
+
+    """ปุ่ม "ส่งรายงานเดือนนี้": ส่ง PDF สรุปเดือนนี้ (วันที่ 1 ถึงวันนี้) ให้ผู้รับรายเดือนใน Admin
+
+    ส่งทุกครั้งที่กด และไม่บันทึกว่าส่งแล้ว รายงานเต็มเดือนตามรอบ (send_fleet_reports monthly
+    วันที่ 1 ของเดือนถัดไป) จึงยังส่งตามปกติ · ไม่ดึงข้อมูลใหม่ก่อนส่ง
+    """
+
+    @extend_schema(request=None, responses=s.SendReportResultSerializer)
+    def post(self, request):
+        from dbapp.reports.period import MONTHLY, month_to_date_period
+        from dbapp.reports.send import send_reports
+
+        period = month_to_date_period(date.today())
+        result = send_reports(MONTHLY, period=period, force=True, record=False)
+        return Response(
+            {
+                "period": f"{period.title} {period.label}",
+                "sent": result.sent,
+                # ไม่ส่ง str(exception) กลับไป กันรายละเอียดภายใน (SMTP) หลุด — ดูใน log แทน
+                "failed": [email for email, _ in result.failed],
+            }
+        )
