@@ -9,7 +9,10 @@ from dbapp.models import BaseAPI
 
 logger = logging.getLogger(__name__)
 
-TIMEOUT = 10
+TIMEOUT = 10  # ขอ/ต่ออายุ token
+# ดึงข้อมูล: (เชื่อมต่อ, รอคำตอบ) — ต่อไม่ติดรู้ใน 10 วิ แต่รอคำตอบได้นาน
+# เพราะ API บางตัวช้า เช่น ใบจ่ายอะไหล่ทั้งปี ~6 วิ และนานขึ้นเรื่อยๆ เมื่อข้อมูลในปีเพิ่ม
+DATA_TIMEOUT = (10, 60)
 
 
 class WebstockNotConfigured(APIException):
@@ -88,11 +91,11 @@ def get_api_data(api_url, base_url=None, apiname=WEBSTOCK):
         next_url = api_url
 
         while next_url:
-            res = requests.get(next_url, headers=headers, timeout=TIMEOUT)
+            res = requests.get(next_url, headers=headers, timeout=DATA_TIMEOUT)
 
             if res.status_code == 401:  # token หมดอายุ
                 headers = {"Authorization": f"Bearer {refresh_token(refresh, base_url, apiname)}"}
-                res = requests.get(next_url, headers=headers, timeout=TIMEOUT)
+                res = requests.get(next_url, headers=headers, timeout=DATA_TIMEOUT)
 
             res.raise_for_status()
             data = res.json()

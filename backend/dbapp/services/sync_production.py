@@ -29,9 +29,9 @@ from .external_api import WEBWEIGHT, get_api_data, get_base_url
 
 logger = logging.getLogger(__name__)
 
-# ข้อมูลผลิตใน webweight เริ่มต้นปี 2023 แต่ค่าซ่อม/น้ำมันใน dashboard เริ่ม 2026 (ปุ่มอัปเดตข้อมูลดึงตั้งแต่ต้นปีก่อน)
-# ดึงย้อนถึงต้นปี 2024 ไว้ดูแนวโน้ม/เทียบปีก่อน
-PRODUCTION_START_DATE = date(2024, 1, 1)
+# ข้อมูลผลิตใน webweight เริ่มต้นปี 2023 แต่ dashboard ใช้ตั้งแต่ปี 2026
+# ปุ่ม "อัปเดต webweight" / sync_webweight --full ดึงตั้งแต่ 1 ม.ค. 2026
+PRODUCTION_START_DATE = date(2026, 1, 1)
 CHUNK_DAYS = 180
 
 # base_machine_type ที่เป็นหมวดสาเหตุ ไม่ใช่เครื่องจักร (ใช้ใน loss item เท่านั้น) ไม่ต้องจับคู่รถ

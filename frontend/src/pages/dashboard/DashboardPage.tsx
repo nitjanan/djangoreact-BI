@@ -114,7 +114,7 @@ export default function DashboardPage() {
   // webweight ดึงทีละช่วง 180 วัน: ช่วงที่ได้ false = ดึงไม่ได้ ช่วงอื่นอัปเดตตามปกติ
   const runSyncWeight = () =>
     toast.promise(syncWeight.mutateAsync(), {
-      loading: "กำลังดึงข้อมูลผลิตจาก webweight ตั้งแต่ 1 ม.ค. 2024…",
+      loading: "กำลังดึงข้อมูลผลิตจาก webweight ตั้งแต่ 1 ม.ค. 2026…",
       success: (res) => {
         const chunks = Object.entries(
           res.result as Record<string, number | false>,
