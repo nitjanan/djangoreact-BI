@@ -1,7 +1,8 @@
-import { ChevronsUpDown, Factory, LogOut, ReceiptText, Truck, Wrench } from 'lucide-react'
+import { ChevronsUpDown, Factory, LogOut, ReceiptText, Wrench } from 'lucide-react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router'
 
 import { useLogout } from '@/api/hooks'
+import logo from '@/assets/stg-55-logo.png'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import {
   DropdownMenu,
@@ -54,16 +55,20 @@ export function AppLayout() {
         <SidebarHeader>
           <SidebarMenu>
             <SidebarMenuItem>
-              <SidebarMenuButton size="lg" asChild>
+              {/* โลโก้ครบรอบ 55 ปีในวงแหวนทอง (พับเมนู = เหลือแค่โลโก้) */}
+              <SidebarMenuButton size="lg" asChild className="h-auto gap-3 py-2">
                 <Link to="/">
-                  <span className="flex aspect-square size-8 items-center justify-center rounded-md bg-signal text-signal-foreground">
-                    <Truck className="size-4" />
+                  <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-white p-0.5 ring-2 ring-amber-400 group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:p-0 group-data-[collapsible=icon]:ring-1">
+                    <img src={logo} alt="" className="size-full rounded-full" />
                   </span>
-                  <span className="grid leading-tight">
-                    <span className="font-heading text-base font-semibold text-white">
+                  <span className="grid gap-1.5 leading-tight">
+                    <span className="font-heading text-lg font-semibold text-white">
                       STG Dashboard
                     </span>
-                    <span className="text-xs text-plate-muted">งานซ่อมบำรุงรถและเครื่องจักร</span>
+                    <span className="flex gap-1" aria-hidden>
+                      <span className="h-1 w-2 rounded-full bg-amber-400" />
+                      <span className="h-1 w-12 rounded-full bg-amber-400" />
+                    </span>
                   </span>
                 </Link>
               </SidebarMenuButton>

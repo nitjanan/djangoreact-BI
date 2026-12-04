@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
-import { Truck } from 'lucide-react'
+
+import logo from '@/assets/stg-55-logo.png'
 
 /** หน้าเข้าสู่ระบบ: แผงแบรนด์สีเหล็ก (จอใหญ่) + ฟอร์มบนพื้นขาว */
 export function AuthShell({
@@ -47,15 +48,16 @@ export function AuthShell({
 function Brand({ dark = false }: { dark?: boolean }) {
   return (
     <div className="relative flex items-center gap-3">
-      <span className="flex size-10 items-center justify-center rounded-lg bg-signal text-signal-foreground">
-        <Truck className="size-5" />
+      <span className="flex size-14 shrink-0 items-center justify-center rounded-full bg-white p-0.5 ring-2 ring-amber-400">
+        <img src={logo} alt="" className="size-full rounded-full" />
       </span>
-      <span className="leading-tight">
-        <span className={`block font-heading text-lg font-semibold ${dark ? 'text-foreground' : ''}`}>
+      <span className="grid gap-1.5 leading-tight">
+        <span className={`block font-heading text-xl font-semibold ${dark ? 'text-foreground' : ''}`}>
           STG Dashboard
         </span>
-        <span className={`block text-xs ${dark ? 'text-muted-foreground' : 'text-plate-muted'}`}>
-          งานซ่อมบำรุงรถและเครื่องจักร
+        <span className="flex gap-1" aria-hidden>
+          <span className="h-1 w-2 rounded-full bg-amber-400" />
+          <span className="h-1 w-12 rounded-full bg-amber-400" />
         </span>
       </span>
     </div>
