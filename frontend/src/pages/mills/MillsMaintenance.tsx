@@ -218,6 +218,12 @@ export function WearCycles({ data }: { data: Mills }) {
 
       <ChartCard
         title={`ตันต่อรอบ: ${sel.site.name} · ${sel.g.group}`}
+        warnings={[
+          iv.filter((i) => i.scale_ok).length < wi.min_intervals &&
+            `มีรอบที่ตาชั่งครบแค่ ${iv.filter((i) => i.scale_ok).length} รอบ (ต้องมีอย่างน้อย ${wi.min_intervals}) ยังหารอบปกติไม่ได้`,
+          iv.some((i) => !i.scale_ok) &&
+            `${iv.filter((i) => !i.scale_ok).length} รอบตาชั่งไม่ครบ (แท่งจาง) ตันของรอบนั้นต่ำกว่าจริง ไม่นำไปคิดรอบปกติ`,
+        ]}
         unit="ตัน"
         description="แต่ละแท่ง = ตันที่ผลิตได้ระหว่างการเปลี่ยนสองครั้ง · แท่งจาง = ตาชั่งไม่ครบ (ไม่นำไปคิดรอบปกติ) · เส้นประ = รอบปกติ (ค่ากลาง)"
         empty={iv.length === 0}
@@ -257,6 +263,8 @@ export function WearCycles({ data }: { data: Mills }) {
 // ------------------------------------------- 8) PM เทียบเวลาเสียในเดือนถัดไป
 
 const LAGS = [0, 1, 2] as const
+/** เดือนที่จับคู่ PM กับชม.เสียได้น้อยกว่านี้ ค่า r ยังไม่น่าเชื่อถือ (pearson คิดได้ตั้งแต่ 4 คู่) */
+const MIN_PAIRS = 6
 
 /** สหสัมพันธ์เพียร์สัน · ต้องมีอย่างน้อย 4 คู่ ไม่งั้น null */
 function pearson(pairs: [number, number][]) {
@@ -353,6 +361,10 @@ export function PmLag({ data }: { data: Mills }) {
       </div>
       <ChartCard
         title="ใบ PM เทียบชั่วโมงเครื่องเสีย"
+        warnings={[
+          pairsFor(lag).length < MIN_PAIRS &&
+            `มีเดือนที่จับคู่ได้แค่ ${pairsFor(lag).length} เดือน (ควรมีอย่างน้อย ${MIN_PAIRS}) ค่า r ยังไม่น่าเชื่อถือ`,
+        ]}
         unit="ใบ, ชม."
         description={lag === 0 ? 'เส้น = ชม.เครื่องเสียของเดือนเดียวกัน' : `เส้น = ชม.เครื่องเสียของ ${lag} เดือนถัดไป วางตรงเดือนที่ทำ PM`}
         rows={[['เดือน', ...series.map((s) => s.name)], ...span.map((_m, i) => [labels[i], series[0].data[i], series[1].data[i]])]}

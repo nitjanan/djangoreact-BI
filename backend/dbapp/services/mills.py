@@ -284,6 +284,7 @@ def build_mills(user, company_code, year, today=None, month_from=None, month_to=
     }
 
     return {
+        "chart_warnings": chart_warnings(mills, monthly),
         "year": year,
         "month_from": months_span[0],
         "month_to": months_span[1],
@@ -313,6 +314,76 @@ def build_mills(user, company_code, year, today=None, month_from=None, month_to=
         "wear_intervals": mills_insights.wear_intervals(sites, start, end, MIN_SCALE_COVERAGE),
         "daily": _daily(sites, start, end),
     }
+
+
+def chart_warnings(mills, monthly):
+    """ข้อมูลไม่พอของแต่ละกราฟ {กราฟ: [ข้อความ]} แสดงในกรอบสีเหลืองของกราฟนั้น
+
+    overview (ตารางรายโรง), cost_trend (บาท/ตันรายเดือน), oee, goal, losses (ตันที่หายไป),
+    waterfall (เวลาหายไปไหน), wear_parts (บาท/ตันแยกกลุ่มอะไหล่)
+    """
+    out = defaultdict(list)
+    active = [m for m in mills if m["days"] > 0]
+    names = lambda ms: ", ".join(m["name"] for m in ms)  # noqa: E731
+
+    unmapped = [m for m in active if not m["mapped"]]
+    if unmapped:
+        text = (
+            f"{len(unmapped)} โรงยังไม่จับคู่รถ ({names(unmapped)}) ยังไม่มีค่าซ่อม จึงคิดบาท/ตันไม่ได้"
+            " · จับคู่ได้ที่ Admin › โรงโม่ webweight"
+        )
+        out["overview"].append(text)
+        out["cost_trend"].append(text)
+        out["wear_parts"].append(f"ยังไม่จับคู่รถ ไม่มีค่าอะไหล่: {names(unmapped)}")
+
+    incomplete = [m for m in active if not m["scale_ok"]]
+    if incomplete:
+        detail = ", ".join(
+            f"{m['name']} {(m['scale_coverage'] or 0) * 100:,.0f}%" for m in incomplete
+        )
+        need = f"{MIN_SCALE_COVERAGE * 100:,.0f}%"
+        out["overview"].append(
+            f"ตาชั่งมีข้อมูลไม่ถึง {need} ของวันผลิต ({detail}) จึงไม่คิดบาท/ตัน ตัน/ชม. %P และ OEE"
+            " ทั้งช่วง (แสดง -)"
+        )
+        out["oee"].append(f"ตาชั่งไม่ครบ ({detail}) คิด %P และ OEE ทั้งช่วงไม่ได้ เดือนที่ตาชั่งไม่ครบเส้นจะขาด")
+        out["goal"].append(f"ตาชั่งไม่ครบ ({detail}) เทียบตันกับเป้าเฉพาะวันที่มีตาชั่ง ผลจึงมาจากข้อมูลบางวัน")
+        out["waterfall"].append(f"ตาชั่งไม่ครบ ({detail}) คิดช่วงที่โม่ช้ากว่าเป้าของโรงเหล่านี้ไม่ได้")
+        out["cost_trend"].append(f"ตาชั่งไม่ครบ ({detail}) บาท/ตันรวมทั้งช่วงคิดไม่ได้")
+
+    no_target = [m for m in active if not m["target"]]
+    if no_target:
+        text = f"ยังไม่ได้ตั้งกำลังการผลิต (ตัน/ชม.) ใน webweight: {names(no_target)}"
+        out["overview"].append(f"{text} จึงคิด %P และ OEE ไม่ได้")
+        out["oee"].append(f"{text} จึงคิด %P และ OEE ไม่ได้")
+        out["losses"].append(f"{text} ตันที่หายไปของโรงเหล่านี้จึงเป็น 0 (ต่ำกว่าจริง)")
+        out["waterfall"].append(f"{text} คิดช่วงที่โม่ช้ากว่าเป้าไม่ได้")
+
+    site_names = {m["site_id"]: m["name"] for m in mills}
+    mapped = {m["site_id"] for m in mills if m["mapped"]}
+    short = []
+    for series in monthly:
+        if series["site_id"] not in mapped:
+            continue
+        few = [
+            MONTHS_SHORT[p["month"] - 1]
+            for p in series["points"]
+            if 0 < p["days"] < MIN_MONTH_DAYS and p["repair"]
+        ]
+        if few:
+            short.append(f"{site_names[series['site_id']]} ({', '.join(few)})")
+    if short:
+        out["cost_trend"].append(
+            f"เดือนที่ผลิตไม่ถึง {MIN_MONTH_DAYS} วัน ไม่คิดบาท/ตัน (ค่าซ่อมก้อนเดียวทำให้ตัวเลขพุ่ง):"
+            f" {'; '.join(short)}"
+        )
+
+    shared = [m for m in mills if m["shared_with"]]
+    if shared:
+        text = f"รถคันเดียวกันจับคู่หลายโรงโม่ ค่าซ่อมจึงนับซ้ำ: {names(shared)}"
+        out["overview"].append(text)
+        out["cost_trend"].append(text)
+    return {k: v for k, v in out.items() if v}
 
 
 def freshness(in_company, today):

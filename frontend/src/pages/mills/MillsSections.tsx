@@ -1,5 +1,4 @@
 import type { ApexOptions } from 'apexcharts'
-import { CircleAlert } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import Chart from 'react-apexcharts'
 
@@ -21,6 +20,7 @@ import { DecisionAside } from '@/pages/dashboard/DecisionAside'
 import { Machines, Quality, Timeline } from './MillsDetail'
 import { Bottlenecks, Stops } from './MillsInsights'
 import { Freshness } from './MillsFreshness'
+import { ChartWarningsContext } from '@/lib/chart-warnings'
 import { DailyProduction, OeeWaterfall } from './MillsCharts'
 import { OeeGoal } from './MillsOee'
 import { ReliabilityTrend, WeeklyHeatmap } from './MillsTrends'
@@ -46,7 +46,7 @@ export function MillsContent({ data, repairLink }: { data: Mills; repairLink?: R
     )
   }
   return (
-    <>
+    <ChartWarningsContext.Provider value={data.chart_warnings ?? {}}>
       <Freshness data={data.freshness} />
       {repairLink}
       <Section
@@ -73,35 +73,7 @@ export function MillsContent({ data, repairLink }: { data: Mills; repairLink?: R
           <Quality data={data} topic="production" />
         </FoldedSections>
       </Section>
-      {/* หมายเหตุข้อมูล (จับคู่โรง/ตาชั่งไม่ครบ): ไว้ล่างสุด ไม่บังเนื้อหาหลัก */}
-      <Notices data={data} />
-    </>
-  )
-}
-
-export function Notices({ data }: { data: Mills }) {
-  const incomplete = data.mills.filter((m) => m.days > 0 && !m.scale_ok)
-  const shared = data.mills.filter((m) => m.shared_with.length > 0)
-  const items = [
-    data.totals.unmapped_mills > 0 &&
-      `${data.totals.unmapped_mills} โรงยังไม่จับคู่โรงโม่ — แสดงข้อมูลผลิตจาก webweight ครบ แต่ยังไม่มีค่าซ่อมและบาท/ตัน · จับคู่ได้ที่ Admin › โรงโม่ webweight`,
-    incomplete.length > 0 &&
-      `ตาชั่งไม่ครบ ${num(data.min_scale_coverage * 100, 0)}% ของวันผลิต: ${incomplete.map((m) => m.name).join(', ')} — ไม่คิดบาท/ตัน และ ตัน/ชม. ให้`,
-    shared.length > 0 &&
-      `รถคันเดียวกันจับคู่หลายโรงโม่ ค่าซ่อมจึงนับซ้ำ: ${shared.map((m) => m.name).join(', ')}`,
-  ].filter(Boolean) as string[]
-  if (items.length === 0) return null
-  return (
-    <Alert>
-      <CircleAlert />
-      <AlertDescription>
-        <ul className="list-disc space-y-1 pl-4">
-          {items.map((t) => (
-            <li key={t}>{t}</li>
-          ))}
-        </ul>
-      </AlertDescription>
-    </Alert>
+    </ChartWarningsContext.Provider>
   )
 }
 
@@ -117,6 +89,7 @@ export function Overview({ data }: { data: Mills }) {
   return (
     <Section
       title="ภาพรวมรายโรงโม่"
+      warnKey="overview"
       description="รายชื่อโรงโม่ตาม webweight · line 1 เท่านั้น · ตัน = น้ำหนักตาชั่งโรงโม่ · ค่าซ่อม = รถที่จับคู่ในบริษัทของโรงโม่ (โรงที่ยังไม่จับคู่ไม่มีค่าซ่อม) · เรียงบาท/ตันมากไปน้อย"
     >
       {/* ตารางหลักของหน้า: หัวตารางสีเดียวกับแถบหัวหน้า ตัวเลขหลัก (บาท/ตัน OEE) ตัวใหญ่ */}
@@ -260,6 +233,21 @@ export function Trend({ data }: { data: Mills }) {
   const mill = active.find((m) => m.site_id === siteId)!
   const points = data.monthly.find((m) => m.site_id === siteId)?.points ?? []
   const labels = data.months
+  // ข้อมูลไม่พอของโรงที่เลือก (เดือนที่ไม่มีผลิต/ตาชั่งไม่ครบ ยังไม่จับคู่รถ)
+  const monthsOf = (pick: (p: (typeof points)[number]) => boolean) =>
+    points.filter(pick).map((p) => labels[points.indexOf(p)]).join(', ')
+  const noRun = monthsOf((p) => p.days === 0)
+  const noScale = monthsOf((p) => p.days > 0 && p.tons == null)
+  const partScale = monthsOf(
+    (p) => p.tons != null && p.scale_coverage != null && p.scale_coverage < data.min_scale_coverage,
+  )
+  const millWarnings = [
+    !mill.mapped && `${mill.name} ยังไม่จับคู่รถ จึงไม่มีค่าซ่อม (แท่งเป็น 0 ไม่ใช่ไม่มีค่าซ่อมจริง)`,
+    noRun && `เดือน ${noRun} ไม่มีข้อมูลผลิต`,
+    noScale && `เดือน ${noScale} ไม่มีข้อมูลตาชั่ง เส้นตันจึงขาด`,
+    partScale &&
+      `เดือน ${partScale} ตาชั่งมีไม่ถึง ${num(data.min_scale_coverage * 100, 0)}% ของวันผลิต ตันต่ำกว่าจริง`,
+  ]
   const combo = [
     { name: 'ค่าซ่อม (บาท)', type: 'column', data: points.map((p) => p.repair) },
     { name: 'ตันผลิต', type: 'line', data: points.map((p) => p.tons) },
@@ -294,6 +282,7 @@ export function Trend({ data }: { data: Mills }) {
       {view === 'mill' ? (
         <ChartCard
           title={`ค่าซ่อมและตันผลิต: ${mill.name}`}
+          warnings={millWarnings}
           unit="บาท, ตัน"
           rows={seriesRows(labels, combo)}
           actions={
@@ -332,6 +321,7 @@ export function Trend({ data }: { data: Mills }) {
       ) : (
         <ChartCard
           title={cost?.title ?? 'บาท/ตัน เทียบกันทุกโรงโม่'}
+          warnKey="cost_trend"
           unit="บาท/ตัน"
           description={
             cost
@@ -420,6 +410,7 @@ export function Losses({ data }: { data: Mills }) {
     >
         <ChartCard
           title={cause?.title ?? 'สาเหตุที่ทำให้เสียตันมากที่สุด (Pareto)'}
+          warnKey="losses"
           unit="ตัน, % สะสม"
           aside={cause && <DecisionAside note={cause} />}
           description={

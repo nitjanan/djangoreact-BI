@@ -131,6 +131,7 @@ export function RepairByMonthChart({
   return (
     <ChartCard
       title={headline?.title ?? 'ค่าใช้จ่ายซ่อมบำรุงรายเดือน'}
+      warnKey="repair_by_month"
       help={CHART_HELP.repairByMonth}
       actions={actions}
       unit="บาท"
@@ -185,13 +186,13 @@ export function RepairByMonthChart({
 export function CostPerHourChart({ chart, actions }: { chart: Charts['repair_vs_work']; actions?: ReactNode }) {
   const CHART_HELP = useChartHelp()
   // เดือนที่ชั่วโมงทำงาน ≤ 0 หารไม่ได้ -> เว้นช่องว่าง
-  const cost = chart.labels.map((_, i) =>
-    chart.work[i] > 0 ? round2(chart.repair[i] / chart.work[i]) : null,
-  )
-  const skipped = chart.labels.filter((_, i) => cost[i] === null && chart.repair[i] > 0)
+  // ค่าซ่อมคิดเฉพาะรถที่มีชั่วโมงในเดือนนั้น (backend ส่ง rated_repair) ที่เหลือแจ้งในกรอบเตือน
+  const rated = chart.rated_repair ?? chart.repair
+  const cost = chart.labels.map((_, i) => (chart.work[i] > 0 ? round2(rated[i] / chart.work[i]) : null))
   const name = 'ต้นทุนซ่อมต่อชั่วโมง'
   const rows = seriesRows(chart.labels, [
-    { name: 'ค่าซ่อม (บาท)', data: chart.repair },
+    { name: 'ค่าซ่อมทั้งหมด (บาท)', data: chart.repair },
+    { name: 'ค่าซ่อมของรถที่มีชั่วโมง (บาท)', data: rated },
     { name: 'ชั่วโมงทำงาน', data: chart.work },
     { name: `${name} (บาท/ชม.)`, data: cost },
   ])
@@ -201,11 +202,8 @@ export function CostPerHourChart({ chart, actions }: { chart: Charts['repair_vs_
       help={CHART_HELP.costPerHour}
       actions={actions}
       unit="บาท/ชั่วโมง"
-      description={
-        skipped.length
-          ? `ไม่แสดง ${skipped.join(', ')} เพราะชั่วโมงทำงานเป็น 0 หรือติดลบ`
-          : 'ค่าซ่อมของเดือน หารด้วยชั่วโมงทำงานของเดือนเดียวกัน'
-      }
+      description="ค่าซ่อมของรถที่มีชั่วโมงในเดือนนั้น หารด้วยชั่วโมงทำงานของเดือนเดียวกัน"
+      warnKey="cost_per_hour"
       empty={cost.every((v) => v === null)}
       rows={rows}
     >
@@ -288,6 +286,7 @@ function RankedBarCard({
   return (
     <ChartCard
       title={headline?.title ?? title}
+      warnKey="repair_breakdown"
       description={note ? `${title} · สีเทา = หมวดอื่น` : undefined}
       aside={headline && <DecisionAside note={headline} />}
       help={help}
@@ -433,6 +432,7 @@ function HoursCostScatter({
   return (
     <ChartCard
       title="ชั่วโมงทำงานเทียบต้นทุนซ่อมต่อชั่วโมง"
+      warnKey="scatter"
       help={CHART_HELP.scatter}
       unit="ชั่วโมง, บาท/ชั่วโมง"
       description={hidden ? `ไม่แสดง ${hidden} คันที่ค่าสูงผิดปกติ ดูได้ในตาราง` : undefined}
@@ -544,14 +544,13 @@ function AgeCostScatter({
       round2(r.work_total),
     ]),
   ]
-  const notes = [
-    hidden ? `ไม่แสดง ${hidden} คันที่ค่าสูงผิดปกติ` : '',
-    noAge ? `${noAge} คันยังไม่ได้กรอกปีที่เริ่มใช้งาน` : '',
-  ].filter(Boolean)
+  const notes = [hidden ? `ไม่แสดง ${hidden} คันที่ค่าสูงผิดปกติ` : ''].filter(Boolean)
 
   return (
     <ChartCard
       title="อายุเทียบต้นทุนซ่อมต่อชั่วโมง"
+      warnKey="scatter"
+      warnings={[noAge > 0 && `${noAge} คันยังไม่ได้กรอกปีที่เริ่มใช้งานใน webstock จึงไม่อยู่ในกราฟ`]}
       help={CHART_HELP.ageCost}
       unit="ปี, บาท/ชั่วโมง"
       description={notes.length ? notes.join(' · ') : undefined}
@@ -673,6 +672,7 @@ export function OilByMonthChart({
   return (
     <ChartCard
       title="ปริมาณที่ใช้น้ำมันเชื้อเพลิงรวม"
+      warnKey="oil_by_month"
       help={CHART_HELP.oil}
       actions={actions}
       unit="ลิตร, ลิตร/กม."
@@ -728,6 +728,7 @@ export function WorkByMonthChart({
   return (
     <ChartCard
       title="มิเตอร์ทำงานรวม"
+      warnKey="work_by_month"
       help={CHART_HELP.work}
       actions={actions}
       unit="ชั่วโมง, %"

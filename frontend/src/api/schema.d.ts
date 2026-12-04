@@ -423,6 +423,10 @@ export interface components {
             doc_jobs: components["schemas"]["CarHistoryDocJob"][];
             /** @description งานที่ทำจากบันทึกการใช้รถ แยกตามแผนกค่าใช้จ่าย */
             jobs: components["schemas"]["Jobs"];
+            /** @description ข้อมูลไม่พอของแต่ละกราฟ {กราฟ: [ข้อความ]} (ไม่มีกราฟนั้น = ข้อมูลพอ) */
+            chart_warnings: {
+                [key: string]: string[];
+            };
         };
         CarHistoryCar: {
             car_id: number;
@@ -492,6 +496,11 @@ export interface components {
             work_total: number;
             /** Format: double */
             repair_cost_per_hr: number | null;
+            /**
+             * Format: double
+             * @description ค่าซ่อมในช่วงที่มีชั่วโมงทำงาน (ใช้คิดต้นทุน/ชม.)
+             */
+            rated_repair_total: number;
             ticket_count: number;
             breakdown_count: number;
             /** @description ส่วนของ breakdown_count ที่นับจากใบจ่ายอะไหล่ (รถไม่มีใบแจ้งซ่อม) */
@@ -673,6 +682,11 @@ export interface components {
             has_data: boolean;
             /** Format: double */
             repair_total: number;
+            /**
+             * Format: double
+             * @description ลิตรรวมปีก่อน (แท็บอื่นๆ รวมน้ำมันที่จับคู่กับรถไม่ได้ด้วย เหมือน repair_total)
+             */
+            oil_total: number;
             totals: components["schemas"]["CarTotals"] | null;
             /** @description ค่าเฉลี่ยต่อเดือนของปีก่อน ตามตัวกรองของกราฟรายเดือน (รวมรถที่เลือก) ไว้วาดเส้นเทียบ */
             monthly_avg: components["schemas"]["MonthlyAvg"];
@@ -703,6 +717,10 @@ export interface components {
             model_benchmark: components["schemas"]["ModelBenchmark"] | null;
             compare: components["schemas"]["Compare"];
             insights: components["schemas"]["Insights"];
+            /** @description ข้อมูลไม่พอของแต่ละกราฟ {กราฟ: [ข้อความ]} (ไม่มีกราฟนั้น = ข้อมูลพอ) */
+            chart_warnings: {
+                [key: string]: string[];
+            };
             /**
              * Format: date-time
              * @description เวลาที่อัปเดตข้อมูลจาก webstock ครั้งล่าสุด
@@ -1521,6 +1539,10 @@ export interface components {
             reliability_trend: components["schemas"]["MillReliabilityTrend"];
             wear_intervals: components["schemas"]["MillWearIntervals"];
             daily: components["schemas"]["MillDaily"][];
+            /** @description ข้อมูลไม่พอของแต่ละกราฟ {กราฟ: [ข้อความ]} (ไม่มีกราฟนั้น = ข้อมูลพอ) */
+            chart_warnings: {
+                [key: string]: string[];
+            };
         };
         MillsTotals: {
             mills: number;
@@ -1623,7 +1645,7 @@ export interface components {
         OilChart: {
             labels: string[];
             liters: number[];
-            liter_per_km: number[];
+            liter_per_km: (number | null)[];
         };
         OpenJob: {
             ext_id: number;
@@ -1838,6 +1860,8 @@ export interface components {
         RepairVsWorkChart: {
             labels: string[];
             repair: number[];
+            /** @description ค่าซ่อมเฉพาะรถที่มีชั่วโมงทำงานในเดือนนั้น (ใช้คิดบาท/ชม.) */
+            rated_repair: number[];
             work: number[];
         };
         ReportLoginRequest: {
@@ -2008,7 +2032,7 @@ export interface components {
         WorkChart: {
             labels: string[];
             hours: number[];
-            percent: number[];
+            percent: (number | null)[];
         };
     };
     responses: never;

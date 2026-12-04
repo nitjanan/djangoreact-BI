@@ -16,6 +16,7 @@ def row(car_id, brand, model, *, car_type=1, work=100.0, repair=1000.0, age=None
         "repair_total": repair,
         "oil_total": extra.get("oil", 0.0),
         "km_total": extra.get("km", 0.0),
+        "km_rated": extra.get("km", 0.0),
         "liter_per_km": extra.get("liter_per_km", 0.0),
         "failure_count": extra.get("failures", 0),
         "percent_ma": extra.get("percent_ma", 0.0),

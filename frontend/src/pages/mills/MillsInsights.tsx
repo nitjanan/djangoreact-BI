@@ -81,8 +81,12 @@ export function WearParts({ data }: { data: Mills }) {
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <ChartCard
           title="บาท/ตัน แยกกลุ่ม รายโรงโม่"
+          warnKey="wear_parts"
+          warnings={[
+            noScale.length > 0 &&
+              `ตาชั่งไม่ครบ คิดบาท/ตันไม่ได้ จึงไม่แสดง: ${noScale.map((m) => m.name).join(', ')}`,
+          ]}
           unit="บาท/ตัน"
-          description={noScale.length ? `ไม่แสดง ${noScale.map((m) => m.name).join(', ')} (ตาชั่งไม่ครบ)` : undefined}
           empty={ok.length === 0}
           rows={seriesRows(millLabels, perTon)}
         >

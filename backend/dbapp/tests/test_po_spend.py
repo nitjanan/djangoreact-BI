@@ -15,7 +15,7 @@ from dbapp.models import (
     UserProfile,
 )
 from dbapp.services import sync
-from dbapp.services.po_spend import build_po_spend, find_drivers
+from dbapp.services.po_spend import active_baseline, build_po_spend, find_drivers
 
 TODAY = date(2026, 11, 27)
 
@@ -108,6 +108,18 @@ def test_no_tags_without_enough_complete_months():
     assert drivers == []
 
 
+def test_baseline_starts_after_a_new_mines_first_month():
+    def mine(parts):
+        n = len(parts)
+        po = {"oil": [0] * n, "non": [0] * n}
+        return {"types": {"parts": parts}, "litres": [0.0] * n, "po": po}
+
+    # เริ่มมี PO เดือนที่ 4 (index 3): ไม่นับ 3 เดือนก่อนเริ่ม และเดือนที่เริ่ม
+    assert active_baseline(mine([0, 0, 0, 1e5, 2e5, 2e5, 2e5]), list(range(6))) == [4, 5]
+    # มี PO ตั้งแต่ ม.ค. = ใช้ทุกเดือนที่จบแล้ว
+    assert active_baseline(mine([1e5, 0, 2e5, 2e5]), list(range(3))) == [0, 1, 2]
+
+
 @pytest.fixture
 def user(companies):
     user = User.objects.create_user("po", "po@example.com", "s3cret-pass!")
@@ -134,6 +146,7 @@ def test_build_po_spend_only_shows_allowed_companies(user):
     assert data["mines"][0]["types"]["parts"][0] == 1000.0
     assert data["mines"][0]["po"]["non"][0] == 2
     assert data["market"][0] == 29.94 and data["market"][1] is None
+    assert "last_synced_at" in data  # ไม่มีข้อมูล webstock ในเทสต์ = None
 
 
 def test_po_spend_api_checks_company_access(user):

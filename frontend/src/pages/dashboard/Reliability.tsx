@@ -119,7 +119,7 @@ export function Reliability({ data }: { data: Schemas['Reliability'] }) {
             title="จำนวนครั้งที่เสียและเวลาซ่อมเฉลี่ยรายเดือน"
             help={CHART_HELP.failureTrend}
             actions={trendToggle}
-            description={docNote && `${docNote} · ไม่มีเวลาปิดงาน จึงไม่นับในเวลาซ่อมเฉลี่ย`}
+            warnKey="reliability_trend"
             unit="ครั้ง, ชั่วโมง"
             empty={data.failure_count === 0}
             rows={seriesRows(data.trend.labels, trendSeries)}
@@ -151,6 +151,7 @@ export function Reliability({ data }: { data: Schemas['Reliability'] }) {
         ) : trendView === 'pm' ? (
           <ChartCard
             title="PM เทียบกับการซ่อมเมื่อเสีย รายเดือน"
+            warnKey="pm_vs_breakdown"
             actions={trendToggle}
             description={
               'PM น้อยแต่ซ่อมเมื่อเสียมาก = งานบำรุงรักษาเชิงรุกยังไม่พอ · นับจากใบแจ้งซ่อม' +
@@ -182,6 +183,7 @@ export function Reliability({ data }: { data: Schemas['Reliability'] }) {
         ) : (
           <ChartCard
             title="Downtime ชั่วโมงหยุดซ่อมรายเดือน"
+            warnKey="downtime"
             actions={trendToggle}
             description="รวมเวลาตั้งแต่แจ้งซ่อมจนหัวหน้าช่างปิดงาน ของใบซ่อมที่ปิดงานแล้ว (นับตามเดือนที่แจ้งซ่อม)"
             unit="ชั่วโมง"
@@ -237,6 +239,7 @@ export function Reliability({ data }: { data: Schemas['Reliability'] }) {
         ) : (
           <ChartCard
             title={hoursNote?.title ?? `${noun}ที่หยุดซ่อมนานที่สุด 10 อันดับ`}
+            warnKey="downtime"
             actions={topToggle}
             aside={hoursNote && <DecisionAside note={hoursNote} />}
             description={`${hoursNote ? `${noun}ที่หยุดซ่อมนานที่สุด 10 อันดับ · ` : ''}ชั่วโมงหยุดซ่อมรวมของแต่ละคันในช่วงที่เลือก (ใบซ่อมที่ปิดงานแล้ว)`}

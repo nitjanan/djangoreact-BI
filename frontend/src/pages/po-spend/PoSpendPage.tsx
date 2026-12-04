@@ -1,14 +1,14 @@
 import { useMemo, useState } from 'react'
+import { Clock, Info } from 'lucide-react'
 import Chart from 'react-apexcharts'
 
 import { usePoSpend, type PoSpend, type PoSpendMine } from '@/api/hooks'
+import { ChartWarningsContext } from '@/lib/chart-warnings'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
@@ -20,10 +20,14 @@ import { cn } from '@/lib/utils'
 import { ChartCard } from '@/pages/dashboard/ChartCard'
 import { Kpi, KpiStrip } from '@/pages/dashboard/Kpi'
 import { Section } from '@/pages/dashboard/Section'
-import { TEXT, TEXT_MUTED, baseOptions } from '@/pages/dashboard/chart-theme'
+import { DecisionAside } from '@/pages/dashboard/DecisionAside'
+import type { ChartHelp } from '@/pages/dashboard/chart-help'
+import { COLOR, TEXT, TEXT_MUTED, baseOptions } from '@/pages/dashboard/chart-theme'
 import { MONTHS_SHORT, PERIOD_OPTIONS, periodKey } from '@/pages/dashboard/period'
 
 import { PoSpendInsights } from './PoSpendInsights'
+import { PO_HELP } from './po-spend-help'
+import { ReadHelp } from './ReadHelp'
 
 import {
   BAND_LABELS,
@@ -34,13 +38,15 @@ import {
   millions,
   mineTypeTotal,
   monthLabels,
-  monthName,
   poSectionId,
   sum,
   typeColor,
 } from './po-spend-data'
+import { bandSummary, monthSummary, monthTotalNote, oilPriceNote, smallPoNote } from './po-spend-notes'
 
 const ALL = 'ALL'
+/** เดือนที่จบแล้วน้อยกว่านี้หาค่าปกติไม่ได้ (MIN_BASELINE_MONTHS ของ backend) */
+const MIN_BASELINE_MONTHS = 3
 const PERIOD_GROUPS = ['', 'ครึ่งปี', 'ไตรมาส', 'เดือน']
 
 export default function PoSpendPage() {
@@ -65,21 +71,28 @@ export default function PoSpendPage() {
   return (
     <main className="mx-auto grid w-full max-w-[1600px] grid-cols-1 gap-8 p-4 md:p-6">
       <header className="grid gap-3">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <p className="text-sm text-muted-foreground">ใบสั่งซื้อ (PO) จากระบบ Stock</p>
-            <h1 className="font-heading text-2xl font-semibold tracking-tight">
-              Mine PO Spend · {company?.name ?? params.company}
-            </h1>
-            <p className="max-w-[80ch] text-sm text-muted-foreground">
-              ยอด PO ที่อนุมัติแล้วและไม่ถูกยกเลิก แยกน้ำมัน/ไม่ใช่น้ำมันและประเภทค่าใช้จ่าย
-              ยอดเงินรวม VAT เดือนนับตามวันที่ PO
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-          {data && <PeriodPicker data={data} onChange={params.selectPeriod} />}
-          </div>
+        <div>
+          <p className="text-sm text-muted-foreground">ใบสั่งซื้อ (PO) จากระบบ Stock</p>
+          <h1 className="font-heading text-3xl font-semibold tracking-tight">Mine PO Spend</h1>
         </div>
+        {/* แถบควบคุม: กำลังดูอะไร (บริษัท + ช่วงเดือน) ซ้าย · เปลี่ยนปี/ช่วงเวลา ขวา */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-3 py-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <span className="rounded-lg bg-primary/10 px-2.5 py-1 font-semibold text-primary">
+              {params.company === ALL
+                ? `ทั้งหมด${data ? ` · ${data.mines.length} เหมือง` : ''}`
+                : (company?.name ?? params.company)}
+            </span>
+            {data && <span className="text-muted-foreground">{periodSummary(data)}</span>}
+            {data && <SyncedAt at={data.last_synced_at} />}
+          </div>
+          {data && <PeriodPicker data={data} onChange={params.selectPeriod} />}
+        </div>
+        <p className="flex items-start gap-1.5 text-sm text-muted-foreground">
+          <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
+          นับเฉพาะ PO ที่อนุมัติแล้วและไม่ถูกยกเลิก · ยอดเงินรวม VAT · เดือนนับตามวันที่ PO ·
+          แยกน้ำมัน/ไม่ใช่น้ำมันและประเภทค่าใช้จ่าย
+        </p>
         {error && (
           <Alert variant="destructive">
             <AlertDescription>{error.message}</AlertDescription>
@@ -98,17 +111,75 @@ export default function PoSpendPage() {
       )}
 
       {data && data.mines.length > 0 && (
+        <ChartWarningsContext.Provider value={data.chart_warnings ?? {}}>
         <PoSpendSections
           data={data}
           isAll={params.company === ALL}
           onSelectMine={params.selectCompany}
         />
+        </ChartWarningsContext.Provider>
       )}
+
+      {data && data.mines.length > 0 && <SourceFooter data={data} />}
     </main>
   )
 }
 
-/** ปี + ช่วงเดือน (ตัวเลือกเดียวกับหน้า Maintenance: ทั้งปี / ครึ่งปี / ไตรมาส / เดือน) */
+/** เวลาอัปเดตข้อมูลจาก webstock ล่าสุด (ยอด PO อัปเดตพร้อมกัน) */
+function SyncedAt({ at }: { at: string | null }) {
+  return (
+    <span className="inline-flex items-center gap-1 text-muted-foreground">
+      <Clock className="size-3.5" aria-hidden />
+      {at ? (
+        <>
+          ข้อมูลอัปเดต{' '}
+          <time dateTime={at} className="tabular-nums text-foreground">
+            {new Date(at).toLocaleString('th-TH', {
+              day: 'numeric',
+              month: 'short',
+              year: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit',
+            })}{' '}
+            น.
+          </time>
+        </>
+      ) : (
+        'ยังไม่เคยอัปเดตข้อมูล'
+      )}
+    </span>
+  )
+}
+
+/** ที่มาของข้อมูลท้ายหน้า: PO จากระบบ Stock (จำนวนใบ ยอดรวม) · ราคาตลาด B7 */
+function SourceFooter({ data }: { data: PoSpend }) {
+  const c = combineMines(data)
+  const total = sum(Object.values(c.types).map(sum))
+  const count = sum(c.poOil) + sum(c.poNon)
+  return (
+    <footer className="grid gap-1 border-t pt-4 text-xs text-muted-foreground">
+      <p>
+        ที่มา: ใบสั่งซื้อ (PO) จากระบบ Stock {num(count, 0)} ใบ ยอดรวม {millions(total)} ล้านบาท (รวม VAT) ·{' '}
+        {periodSummary(data)}
+      </p>
+      <p>ราคาตลาด: ดีเซล B7 (Hi Diesel) ของบางจาก กรุงเทพฯ เฉลี่ยรายเดือน · ไม่รวมภาษีบำรุงท้องถิ่นและค่าขนส่ง</p>
+    </footer>
+  )
+}
+
+/** "ม.ค.–ธ.ค. 2569" (+ เดือนล่าสุดยังไม่จบ) */
+function periodSummary(data: PoSpend) {
+  const { month_from: from, month_to: to } = data
+  const months = from === to ? MONTHS_SHORT[from - 1] : `${MONTHS_SHORT[from - 1]}–${MONTHS_SHORT[to - 1]}`
+  return `${months} ${data.year + 543}${data.partial_month ? ` · ${MONTHS_SHORT[to - 1]} ยังไม่จบเดือน` : ''}`
+}
+
+const GROUP_LABEL: Record<string, string> = { '': 'ทั้งปี', ครึ่งปี: 'ครึ่งปี', ไตรมาส: 'ไตรมาส', เดือน: 'เดือน' }
+
+/**
+ * ปี + ช่วงเวลา: ปุ่มเลือกแบบ (ทั้งปี / ครึ่งปี / ไตรมาส / เดือน) แล้วเลือกช่วงย่อยในแบบนั้น
+ * ตัวเลือกช่วงเดือนเดียวกับหน้า Maintenance (PERIOD_OPTIONS)
+ */
 function PeriodPicker({
   data,
   onChange,
@@ -119,13 +190,26 @@ function PeriodPicker({
   const wholeYear = data.month_from === 1 && data.month_to === data.last_month
   const range = { from: data.month_from, to: data.month_to }
   const selected = periodKey(range, data.last_month, wholeYear)
-  const customLabel =
-    range.from === range.to
-      ? MONTHS_SHORT[range.from - 1]
-      : `${MONTHS_SHORT[range.from - 1]}–${MONTHS_SHORT[range.to - 1]}`
+  const current = PERIOD_OPTIONS.find((o) => o.key === selected)
+  // ช่วงที่ไม่ตรงตัวเลือกสำเร็จรูป (custom) ไม่เน้นปุ่มไหน
+  const group = current?.group ?? null
+  const pick = (key: string) => {
+    const o = PERIOD_OPTIONS.find((p) => p.key === key)
+    if (!o) return
+    if (o.key === 'all') onChange(data.year, null, null)
+    else onChange(data.year, o.from, Math.min(o.to, data.last_month))
+  }
+  // กดแบบใหม่: เลือกช่วงล่าสุดที่มีข้อมูลในแบบนั้น (เช่น ไตรมาส -> ไตรมาสล่าสุด)
+  const pickGroup = (g: string) => {
+    if (g === '') return pick('all')
+    const options = PERIOD_OPTIONS.filter((o) => o.group === g && o.from <= data.last_month)
+    if (options.length) pick(options[options.length - 1].key)
+  }
+  const inGroup = group ? PERIOD_OPTIONS.filter((o) => o.group === group) : []
+
   return (
     <div role="group" aria-label="ช่วงเวลา" className="flex flex-wrap items-center gap-2 text-sm">
-      <span>ปี</span>
+      <span className="text-muted-foreground">ปี</span>
       <Select
         value={String(data.year)}
         onValueChange={(v) => {
@@ -146,37 +230,36 @@ function PeriodPicker({
           ))}
         </SelectContent>
       </Select>
-      <span>เดือน</span>
-      <Select
-        value={selected}
-        onValueChange={(key) => {
-          const o = PERIOD_OPTIONS.find((p) => p.key === key)
-          if (!o) return
-          if (o.key === 'all') onChange(data.year, null, null)
-          else onChange(data.year, o.from, Math.min(o.to, data.last_month))
-        }}
-      >
-        <SelectTrigger className="w-52" aria-label="เลือกช่วงเดือน">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {selected === 'custom' && (
-            <SelectItem value="custom" disabled>
-              {customLabel}
-            </SelectItem>
-          )}
-          {PERIOD_GROUPS.map((group) => (
-            <SelectGroup key={group || 'all'}>
-              {group && <SelectLabel>{group}</SelectLabel>}
-              {PERIOD_OPTIONS.filter((o) => o.group === group).map((o) => (
-                <SelectItem key={o.key} value={o.key} disabled={o.from > data.last_month}>
-                  {o.label}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          ))}
-        </SelectContent>
-      </Select>
+      <span className="inline-flex overflow-hidden rounded-lg border">
+        {PERIOD_GROUPS.map((g) => (
+          <button
+            key={g || 'all'}
+            type="button"
+            aria-pressed={group === g}
+            onClick={() => pickGroup(g)}
+            className={cn(
+              'px-3 py-1.5 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+              group === g ? 'bg-primary text-primary-foreground' : 'hover:bg-muted',
+            )}
+          >
+            {GROUP_LABEL[g]}
+          </button>
+        ))}
+      </span>
+      {inGroup.length > 0 && (
+        <Select value={selected} onValueChange={pick}>
+          <SelectTrigger className="w-52" aria-label={`เลือก${GROUP_LABEL[group!]}`}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {inGroup.map((o) => (
+              <SelectItem key={o.key} value={o.key} disabled={o.from > data.last_month}>
+                {o.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
     </div>
   )
 }
@@ -191,6 +274,9 @@ function Kpis({ data }: { data: PoSpend }) {
   const paid = litres ? oil / litres : null
   const market = data.market.filter((v): v is number => v !== null)
   const marketAvg = market.length ? sum(market) / market.length : null
+  const pct = (v: number) => (total ? `${num((v / total) * 100, 0)}% ของยอดทั้งหมด` : undefined)
+  // เหมืองที่ไม่มี PO น้ำมันเลย (ซื้อน้ำมันผ่านที่อื่น) แสดงคำอธิบายแทน "-"
+  const noOil = !oil && !litres
   return (
     <KpiStrip>
       <Kpi headline label="ยอด PO ทั้งหมด" value={millions(total)} unit="ล้านบาท" />
@@ -198,9 +284,9 @@ function Kpis({ data }: { data: PoSpend }) {
         label="PO น้ำมัน"
         value={millions(oil)}
         unit="ล้านบาท"
-        note={total ? `${num((oil / total) * 100, 0)}% ของยอดทั้งหมด` : undefined}
+        note={noOil ? 'ไม่มี PO น้ำมัน · ซื้อน้ำมันที่อื่น' : pct(oil)}
       />
-      <Kpi label="PO ไม่ใช่น้ำมัน" value={millions(total - oil)} unit="ล้านบาท" />
+      <Kpi label="PO ไม่ใช่น้ำมัน" value={millions(total - oil)} unit="ล้านบาท" note={pct(total - oil)} />
       <Kpi
         label="จำนวน PO"
         value={num(poOil + poNon, 0)}
@@ -209,9 +295,13 @@ function Kpis({ data }: { data: PoSpend }) {
       />
       <Kpi
         label="ราคาน้ำมันที่จ่ายเฉลี่ย"
-        value={num(paid, 2)}
-        unit="บาท/ลิตร"
-        note={`${num(litres / 1000, 0)} พันลิตร · ตลาด B7 เฉลี่ย ${num(marketAvg, 2)}`}
+        value={noOil ? 'ไม่มี' : num(paid, 2)}
+        unit={noOil ? undefined : 'บาท/ลิตร'}
+        note={
+          noOil
+            ? `ไม่มี PO น้ำมัน · ตลาด B7 เฉลี่ย ${num(marketAvg, 2)}`
+            : `${num(litres / 1000, 0)} พันลิตร · ตลาด B7 เฉลี่ย ${num(marketAvg, 2)}`
+        }
       />
     </KpiStrip>
   )
@@ -228,9 +318,15 @@ function PoSpendSections({
 }) {
   const labels = monthLabels(data)
   const c = useMemo(() => combineMines(data), [data])
-  const partialNote = data.partial_month
-    ? `* ${monthName(data.months[data.months.length - 1])} ยังไม่จบเดือน`
-    : undefined
+  const monthNote = useMemo(() => monthTotalNote(data, c, isAll), [data, c, isAll])
+  const priceNote = useMemo(() => oilPriceNote(data, c), [data, c])
+  const smallNote = useMemo(() => smallPoNote(c), [c])
+  const monthLine = useMemo(() => monthSummary(data, c), [data, c])
+  const bandLine = useMemo(() => bandSummary(c), [c])
+  // ยอดรวม / น้ำมัน รายเดือน ไว้ใส่หัว tooltip
+  const oilCodes = data.types.filter((t) => t.is_oil).map((t) => t.code)
+  const monthTotals = labels.map((_, i) => sum(data.types.map((t) => c.types[t.code][i])))
+  const monthOil = labels.map((_, i) => sum(oilCodes.map((code) => c.types[code][i])))
 
   return (
     <>
@@ -238,9 +334,17 @@ function PoSpendSections({
 
       <Section id={poSectionId('types')} title="1 · ยอด PO รายเดือน แยกตามประเภทค่าใช้จ่าย">
         <ChartCard
-          title="ยอด PO รายเดือน"
+          title={monthNote?.title ?? 'ยอด PO รายเดือน'}
+          warnKey="types"
           unit="ล้านบาท"
-          description={partialNote}
+          help={PO_HELP.types}
+          description={
+            [monthLine, monthNote && `เส้นประ = เดือนปกติ ${millions(monthNote.usual)} ล้านบาท`]
+              .filter(Boolean)
+              .join(' · ') ||
+            undefined
+          }
+          aside={monthNote && <DecisionAside note={monthNote} />}
           rows={[
             ['ประเภท', ...labels],
             ...data.types.map((t) => [t.name, ...c.types[t.code]]),
@@ -271,22 +375,70 @@ function PoSpendSections({
                   },
                 },
               },
-              tooltip: { y: { formatter: (v) => `${num(v, 0)} บาท` } },
+              tooltip: {
+                x: {
+                  formatter: (label, opts) => {
+                    const i = opts?.dataPointIndex ?? -1
+                    if (i < 0) return String(label)
+                    return `${label} · รวม ${millions(monthTotals[i])} ล้าน (น้ำมัน ${millions(monthOil[i])} · อื่น ๆ ${millions(monthTotals[i] - monthOil[i])})`
+                  },
+                },
+                y: { formatter: (v) => `${num(v, 0)} บาท` },
+              },
+              annotations: monthNote
+                ? {
+                    yaxis: [
+                      {
+                        y: monthNote.usual,
+                        borderColor: TEXT_MUTED,
+                        strokeDashArray: 4,
+                      },
+                    ],
+                    points: [
+                      {
+                        x: labels[monthNote.focus],
+                        y: monthNote.total,
+                        marker: { size: 0, strokeWidth: 0, fillColor: 'transparent', strokeColor: 'transparent' },
+                        label: {
+                          text: `${monthNote.change >= 0 ? '+' : ''}${num(monthNote.change * 100, 0)}% จากปกติ`,
+                          offsetY: -14,
+                          borderWidth: 0,
+                          style: { background: COLOR.highlight, color: '#fff', fontSize: '11px', fontWeight: 600 },
+                        },
+                      },
+                    ],
+                  }
+                : // ไม่มีประเด็น: ส่ง array ว่าง ApexCharts จึงลบป้ายเก่าตอนเปลี่ยนเหมือง (undefined = คงของเดิมไว้)
+                  { yaxis: [], points: [] },
             })}
           />
         </ChartCard>
       </Section>
 
-      {isAll && data.mines.length > 1 && (
+      {/* เลือกเหมืองเดียวยังแสดง: แผงของเหมืองนั้นเต็มความกว้าง (แท็กเดือนที่พุ่ง รายการใหญ่สุด เครื่องจักร) */}
+      {data.mines.length > 0 && (
         <Section
           id={poSectionId('mines')}
-          title="2 · แยกตามเหมือง"
-          description="ยอดที่ไม่ใช่น้ำมันแยกประเภท (ล้านบาท) แต่ละเหมืองใช้สเกลของตัวเอง ตัวอักษรต่อท้ายเดือน = ประเภทที่ยอดพุ่งในเดือนนั้น"
+          warnKey="mines"
+          title={data.mines.length > 1 ? '2 · แยกตามเหมือง' : '2 · รายละเอียดรายเดือนของเหมือง'}
+          description={
+            data.mines.length > 1
+              ? 'ยอดที่ไม่ใช่น้ำมันแยกประเภท (ล้านบาท) แต่ละเหมืองใช้สเกลของตัวเอง ป้ายตัวอักษรบนแท่ง = ประเภทที่ยอดพุ่งในเดือนนั้น'
+              : 'ยอดที่ไม่ใช่น้ำมันแยกประเภท (ล้านบาท) ป้ายตัวอักษรบนแท่ง = ประเภทที่ยอดพุ่งในเดือนนั้น'
+          }
         >
+          <ReadHelp help={PO_HELP.mines} />
           <TagKey data={data} />
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-3">
+          <div className={cn('grid grid-cols-1 gap-4', data.mines.length > 1 && 'lg:grid-cols-2 2xl:grid-cols-3')}>
             {data.mines.map((mine) => (
-              <MinePanel key={mine.code} data={data} mine={mine} labels={labels} onSelect={onSelectMine} />
+              <MinePanel
+                key={mine.code}
+                data={data}
+                mine={mine}
+                labels={labels}
+                onSelect={isAll ? onSelectMine : undefined}
+                single={data.mines.length === 1}
+              />
             ))}
           </div>
           <p className="text-xs text-muted-foreground">
@@ -302,6 +454,7 @@ function PoSpendSections({
         <ChartCard
           title="จำนวน PO"
           unit="ใบ"
+          help={PO_HELP.poCount}
           description="1 PO นับ 1 ใบ PO น้ำมัน = ใบที่มีรายการประเภทน้ำมันอย่างน้อย 1 บรรทัด"
           rows={[
             ['', ...labels],
@@ -344,9 +497,11 @@ function PoSpendSections({
 
       <Section
         id={poSectionId('table')}
+        warnKey="table"
         title="4 · ยอด PO ตามเหมืองและประเภทค่าใช้จ่าย"
         description={isAll ? 'ล้านบาท ทุกเดือน · กดแถวเพื่อดูเฉพาะเหมืองนั้น' : 'ล้านบาท ทุกเดือน'}
       >
+        <ReadHelp help={PO_HELP.table} label="วิธีอ่านตาราง" />
         <MineTypeTable data={data} onSelect={isAll ? onSelectMine : undefined} />
       </Section>
 
@@ -354,7 +509,9 @@ function PoSpendSections({
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           <ChartCard
             title="น้ำมันที่ซื้อ"
+            warnKey="litres"
             unit="พันลิตร"
+            help={PO_HELP.litres}
             description="ผลรวมจำนวนในรายการ PO ประเภทน้ำมัน"
             rows={[['', ...labels], ['พันลิตร', ...c.litres.map((v) => v / 1000)]]}
           >
@@ -365,6 +522,17 @@ function PoSpendSections({
               options={baseOptions({
                 colors: [OIL_COLOR],
                 xaxis: { categories: labels },
+                tooltip: {
+                  x: {
+                    formatter: (label, opts) => {
+                      const i = opts?.dataPointIndex ?? -1
+                      return i >= 0 && c.litres[i]
+                        ? `${label} · ราคาที่จ่าย ${num(c.oilAmount[i] / c.litres[i], 2)} บาท/ลิตร`
+                        : String(label)
+                    },
+                  },
+                  y: { formatter: (v) => `${num(v, 1)} พันลิตร` },
+                },
                 plotOptions: { bar: { columnWidth: '55%', borderRadius: 4, dataLabels: { position: 'top' } } },
                 dataLabels: {
                   enabled: true,
@@ -375,7 +543,7 @@ function PoSpendSections({
               })}
             />
           </ChartCard>
-          <PriceChart data={data} labels={labels} oilAmount={c.oilAmount} litres={c.litres} />
+          <PriceChart data={data} labels={labels} oilAmount={c.oilAmount} litres={c.litres} note={priceNote} />
         </div>
         <LitresTable data={data} labels={labels} />
       </Section>
@@ -386,16 +554,27 @@ function PoSpendSections({
         description="จัด PO แต่ละใบลงช่วงตามยอดรวมทั้งสิ้น (รวม VAT) ขอบบนนับอยู่ในช่วงนั้น"
       >
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          <BandChart title="จำนวน PO ต่อช่วง" unit="ใบ" oil={c.bands.oil.cnt} non={c.bands.non.cnt} />
           <BandChart
-            title="ยอด PO ต่อช่วง"
+            title={smallNote?.title ?? 'จำนวน PO ต่อช่วง'}
+            unit="ใบ"
+            oil={c.bands.oil.cnt}
+            non={c.bands.non.cnt}
+            note={smallNote}
+            help={PO_HELP.bandCount}
+            focusLabel={smallNote && `${num(smallNote.countShare * 100, 0)}% ของใบ`}
+          />
+          <BandChart
+            title={smallNote ? `แต่ PO ใบเล็กเป็นเงินแค่ ${num(smallNote.valueShare * 100, 0)}% ของยอด` : 'ยอด PO ต่อช่วง'}
             unit="ล้านบาท"
+            help={PO_HELP.bandValue}
+            focusLabel={smallNote && `${num(smallNote.valueShare * 100, 0)}% ของเงิน`}
             oil={c.bands.oil.val.map((v) => v / 1e6)}
             non={c.bands.non.val.map((v) => v / 1e6)}
             digits={2}
           />
         </div>
-        {isAll && data.mines.length > 1 && <BandTable data={data} />}
+        {bandLine && <p className="text-sm text-muted-foreground">{bandLine}</p>}
+        {isAll && data.mines.length > 1 && <BandTable data={data} onSelect={onSelectMine} />}
       </Section>
     </>
   )
@@ -436,19 +615,34 @@ function MinePanel({
   mine,
   labels,
   onSelect,
+  single = false,
 }: {
   data: PoSpend
   mine: PoSpendMine
   labels: string[]
-  onSelect: (code: string) => void
+  /** ไม่ส่ง = ชื่อเหมืองไม่ใช่ปุ่ม (กำลังดูเหมืองนี้อยู่แล้ว) */
+  onSelect?: (code: string) => void
+  /** แสดงเหมืองเดียวเต็มความกว้าง: กราฟสูงขึ้น */
+  single?: boolean
 }) {
   const nonOil = data.types.filter((t) => !t.is_oil)
   const names = Object.fromEntries(data.types.map((t) => [t.code, t.name]))
   const colorOf = Object.fromEntries(data.types.map((t, i) => [t.code, typeColor(t.code, i)]))
-  const tagged = labels.map((label, i) => {
-    const tags = mine.drivers.filter((d) => d.month === i).map((d) => d.tag)
-    return tags.length ? `${label} ${tags.join('')}` : label
-  })
+  // แท็กเดือนที่ประเภทพุ่ง วาดเป็นป้ายสีบนแท่ง (D = ลิตร อยู่ที่แถบลิตรด้านล่างแทน)
+  const typeTags = mine.drivers.filter((d) => d.code !== 'litres')
+  const litreTags = new Set(mine.drivers.filter((d) => d.code === 'litres').map((d) => d.month))
+  const oilCodes = data.types.filter((t) => t.is_oil).map((t) => t.code)
+  const oilMonthly = labels.map((_, i) => sum(oilCodes.map((c) => mine.types[c]?.[i] ?? 0)))
+  const nonOilTotal = sum(nonOil.map((t) => mineTypeTotal(mine, t.code)))
+  const oilTotal = sum(oilMonthly)
+  const litreMax = Math.max(1, ...mine.litres)
+  const [plot, setPlot] = useState<{ left: number; width: number } | null>(null)
+  const syncPlot = (chart: unknown) => {
+    // ApexCharts ไม่มี type ของ w.globals: translateX = ระยะจากซ้ายถึงพื้นที่กราฟ, gridWidth = ความกว้างพื้นที่กราฟ
+    const { translateX: left, gridWidth: width } = (chart as { w: { globals: { translateX: number; gridWidth: number } } })
+      .w.globals
+    setPlot((p) => (p && p.left === left && p.width === width ? p : { left, width }))
+  }
   // ทศนิยมของแกนเท่ากันทั้งกราฟ ตามยอดสูงสุดของเหมือง (เหมืองยอดน้อยไม่ขึ้นเป็น 0.0 ทุกช่อง)
   const monthly = labels.map((_, i) => sum(nonOil.map((t) => mine.types[t.code][i])))
   const peak = Math.max(0, ...monthly) / 1e6
@@ -456,26 +650,52 @@ function MinePanel({
   return (
     <figure className="m-0 flex min-w-0 flex-col rounded-xl border bg-card">
       <figcaption className="flex items-baseline justify-between gap-2 px-4 pt-3">
-        <button
-          type="button"
-          className="text-left font-semibold hover:underline"
-          onClick={() => onSelect(mine.code)}
-        >
-          {mine.name} <span className="font-normal text-muted-foreground">({mine.code})</span>
-        </button>
-        <span className="text-xs text-muted-foreground">
-          ไม่ใช่น้ำมันปกติ {millions(mine.nf_med)} ล้าน/เดือน
+        {onSelect ? (
+          <button type="button" className="text-left font-semibold hover:underline" onClick={() => onSelect(mine.code)}>
+            {mine.name} <span className="font-normal text-muted-foreground">({mine.code})</span>
+          </button>
+        ) : (
+          <span className="font-semibold">
+            {mine.name} <span className="font-normal text-muted-foreground">({mine.code})</span>
+          </span>
+        )}
+        <span className="text-right text-xs text-muted-foreground">
+          ไม่ใช่น้ำมัน <b className="font-semibold text-foreground tabular-nums">{millions(nonOilTotal)}</b> ล้าน · น้ำมัน{' '}
+          <b className="font-semibold text-foreground tabular-nums">{millions(oilTotal)}</b> ล้าน
+          {mine.baseline_months < MIN_BASELINE_MONTHS ? (
+            <span className="block text-amber-700 dark:text-amber-400" title="แสดงเฉพาะยอดรายเดือน ไม่ติดแท็กยอดพุ่ง">
+              ข้อมูลไม่พอหาค่าปกติ ({mine.baseline_months} เดือน)
+            </span>
+          ) : (
+            <span className="block">ปกติ (ไม่ใช่น้ำมัน) {millions(mine.nf_med)} ล้าน/เดือน</span>
+          )}
         </span>
       </figcaption>
+      {/* ยอดรวมแต่ละประเภท (ไม่ใช่น้ำมัน) ทั้งช่วง */}
+      <ul className="flex flex-wrap gap-x-3 gap-y-1 px-4 pt-2 text-xs text-muted-foreground">
+        {nonOil
+          .filter((t) => mineTypeTotal(mine, t.code) >= 5_000)
+          .map((t) => (
+            <li key={t.code} className="inline-flex items-center gap-1">
+              <span className="inline-block size-2 rounded-sm" style={{ background: colorOf[t.code] }} />
+              {t.name} <b className="font-semibold text-foreground tabular-nums">{millions(mineTypeTotal(mine, t.code))}</b>
+            </li>
+          ))}
+      </ul>
       <Chart
         type="bar"
-        height={200}
+        height={single ? 280 : 200}
         series={nonOil.map((t) => ({ name: t.name, data: mine.types[t.code].map((v) => v / 1e6) }))}
         options={baseOptions({
-          chart: { stacked: true, sparkline: { enabled: false } },
+          chart: {
+            stacked: true,
+            sparkline: { enabled: false },
+            // จับตำแหน่งพื้นที่กราฟ ให้แถบลิตร/เครื่องจักรด้านล่างตรงกับแท่งแต่ละเดือน
+            events: { mounted: syncPlot, updated: syncPlot },
+          },
           colors: nonOil.map((t) => colorOf[t.code]),
-          legend: { show: false },
-          xaxis: { categories: tagged, labels: { style: { fontSize: '10px' } } },
+          legend: { show: single },
+          xaxis: { categories: labels, labels: { style: { fontSize: single ? '12px' : '10px' } } },
           yaxis: {
             min: 0,
             tickAmount: 4,
@@ -483,33 +703,88 @@ function MinePanel({
           },
           dataLabels: { enabled: false },
           plotOptions: { bar: { columnWidth: '65%' } },
-          tooltip: { y: { formatter: (v) => (v == null ? '-' : `${num(v * 1e6, 0)} บาท`) } },
+          tooltip: {
+            x: {
+              formatter: (label, opts) => {
+                const i = opts?.dataPointIndex ?? -1
+                if (i < 0) return String(label)
+                const litres = mine.litres[i] ? ` · ${num(mine.litres[i] / 1000, 0)} พันลิตร` : ''
+                return `${mine.name} · ${label} — ไม่ใช่น้ำมัน ${millions(monthly[i])} ล้าน · น้ำมัน ${millions(oilMonthly[i])} ล้าน${litres} · เครื่องจักร ${mine.machines[i]}`
+              },
+            },
+            y: { formatter: (v) => (v == null ? '-' : `${num(v * 1e6, 0)} บาท`) },
+          },
+          annotations: {
+            // ป้ายแท็กซ้อนขึ้นไปเหนือแท่ง (เดือนละไม่เกิน 2 ประเภท)
+            points: typeTags.map((d) => {
+              const k = typeTags.filter((x) => x.month === d.month).indexOf(d)
+              const color = colorOf[d.code] ?? TEXT_MUTED
+              return {
+                x: labels[d.month],
+                y: monthly[d.month] / 1e6, // กราฟนี้ใช้หน่วยล้านบาท
+                marker: { size: 0, strokeWidth: 0, fillColor: 'transparent', strokeColor: 'transparent' },
+                label: {
+                  text: d.tag,
+                  offsetY: -6 - k * 20,
+                  borderWidth: 0,
+                  style: { background: color, color: '#fff', fontSize: '10px', fontWeight: 700, padding: { left: 4, right: 4, top: 1, bottom: 1 } },
+                },
+              }
+            }),
+          },
         })}
       />
-      <div className="overflow-x-auto overflow-y-hidden px-4 text-xs tabular-nums">
-        <table className="w-full border-collapse">
-          <tbody>
-            <tr>
-              <th className="pr-2 text-left font-normal text-muted-foreground">พันลิตร</th>
-              {mine.litres.map((v, i) => (
-                <td key={i} className="px-1 text-right" style={{ color: OIL_COLOR }}>
+      {/*
+        แถบใต้กราฟ: ลิตรน้ำมัน + จำนวนเครื่องจักรของแต่ละเดือน วางตรงใต้แท่งของเดือนนั้นพอดี
+        ใช้ตำแหน่ง/ความกว้างของพื้นที่กราฟจริงจาก ApexCharts (plot) ชื่อแถวอยู่ในช่องว่างของแกน Y ด้านซ้าย
+      */}
+      {plot && (
+        <div className="relative -mt-4 text-[10px] leading-none tabular-nums">
+          <div
+            className="grid"
+            style={{ marginLeft: plot.left, width: plot.width, gridTemplateColumns: `repeat(${labels.length}, minmax(0, 1fr))` }}
+          >
+            {mine.litres.map((v, i) => (
+              <div key={i} className="flex h-8 flex-col items-center justify-end gap-0.5">
+                <span style={{ color: OIL_COLOR }} className={cn(litreTags.has(i) && 'font-bold')}>
                   {v ? num(v / 1000, 0) : '·'}
-                </td>
-              ))}
-            </tr>
-            <tr>
-              <th className="pr-2 text-left font-normal text-muted-foreground">เครื่องจักร</th>
-              {mine.machines.map((v, i) => (
-                <td key={i} className="px-1 text-right text-muted-foreground">
-                  {v || '·'}
-                </td>
-              ))}
-            </tr>
-          </tbody>
-        </table>
-      </div>
+                  {litreTags.has(i) && <sup className="ml-px">D</sup>}
+                </span>
+                {/* แท่งเล็กสูงตามลิตร เทียบเดือนสูงสุดของเหมือง · เดือนที่ลิตรสูงผิดปกติสีเข้ม */}
+                <span
+                  className="w-3/5 max-w-6 rounded-t-sm"
+                  style={{
+                    height: `${Math.max(v ? 2 : 0, (v / litreMax) * 14)}px`,
+                    background: OIL_COLOR,
+                    opacity: litreTags.has(i) ? 0.9 : 0.4,
+                  }}
+                />
+              </div>
+            ))}
+            {mine.machines.map((v, i) => (
+              <div key={i} className="pt-1 text-center text-muted-foreground">
+                {v || '·'}
+              </div>
+            ))}
+          </div>
+          <div
+            className="absolute top-0 left-0 grid h-full grid-rows-[2rem_auto] pr-1.5 text-right text-muted-foreground"
+            style={{ width: plot.left }}
+          >
+            <span className="self-end" title="น้ำมันที่สั่งซื้อในเดือนนั้น หน่วยพันลิตร (kL) · D = ซื้อมากกว่าปกติ">
+              Fuel kL
+            </span>
+            <span className="pt-1" title="จำนวนรถ/เครื่องจักรที่ไม่ซ้ำกันซึ่งมีในรายการ PO ของเดือนนั้น">
+              Machines
+            </span>
+          </div>
+        </div>
+      )}
+      {mine.drivers.length === 0 && (
+        <p className="px-4 pt-2 pb-3 text-xs text-muted-foreground">ไม่มีเดือนที่ยอดพุ่งผิดปกติในเหมืองนี้</p>
+      )}
       {mine.drivers.length > 0 && (
-        <ul className="grid gap-1 px-4 pt-2 pb-3 text-xs">
+        <ul className={cn('grid gap-1 px-4 pt-2 pb-3', single ? 'text-sm' : 'text-xs')}>
           {mine.drivers.map((d, i) => (
             <li key={i} className="flex gap-2">
               <span className="w-10 shrink-0 text-muted-foreground">{labels[d.month]}</span>
@@ -528,11 +803,45 @@ function MinePanel({
   )
 }
 
+/** ยอดน้ำมันทั้งช่วงของเหมือง (บาท) */
+function mineOil(data: PoSpend, m: PoSpendMine) {
+  return sum(data.types.filter((t) => t.is_oil).map((t) => mineTypeTotal(m, t.code)))
+}
+
+/** แถวตารางที่กดเพื่อกรองเหมืองได้ (เมาส์ + คีย์บอร์ด) */
+function pickRow(code: string, onSelect?: (code: string) => void) {
+  if (!onSelect) return {}
+  return {
+    tabIndex: 0,
+    role: 'button',
+    onClick: () => onSelect(code),
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        onSelect(code)
+      }
+    },
+    className:
+      'cursor-pointer hover:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+  }
+}
+
 function MineTypeTable({ data, onSelect }: { data: PoSpend; onSelect?: (code: string) => void }) {
   const totals = data.types.map((t) => sum(data.mines.map((m) => mineTypeTotal(m, t.code))))
+  const rows = data.mines.map((m) => {
+    const oil = mineOil(data, m)
+    return { m, oil, non: m.total - oil, po: sum(m.po.oil) + sum(m.po.non) }
+  })
+  const all = {
+    total: sum(totals),
+    oil: sum(rows.map((r) => r.oil)),
+    non: sum(rows.map((r) => r.non)),
+    po: sum(rows.map((r) => r.po)),
+  }
+  const pct = (part: number, total: number) => (total ? `${num((part / total) * 100, 0)}%` : '·')
   return (
     <div className="overflow-x-auto rounded-xl border bg-card">
-      <table className="w-full min-w-[720px] text-sm tabular-nums">
+      <table className="w-full min-w-[960px] text-sm tabular-nums">
         <thead className="border-b text-muted-foreground">
           <tr>
             <th className="px-3 py-2 text-left font-medium">เหมือง</th>
@@ -542,27 +851,32 @@ function MineTypeTable({ data, onSelect }: { data: PoSpend; onSelect?: (code: st
                 {t.name}
               </th>
             ))}
+            <th className="border-l px-3 py-2 text-right font-medium">ไม่ใช่น้ำมัน</th>
             <th className="px-3 py-2 text-right font-semibold text-foreground">รวม</th>
+            <th className="px-3 py-2 text-right font-medium">% น้ำมัน</th>
+            <th className="px-3 py-2 text-right font-medium">จำนวน PO</th>
           </tr>
         </thead>
         <tbody>
-          {data.mines.map((m) => (
-            <tr
-              key={m.code}
-              className={cn('border-b last:border-0', onSelect && 'cursor-pointer hover:bg-muted/50')}
-              onClick={onSelect ? () => onSelect(m.code) : undefined}
-            >
-              <td className="px-3 py-1.5">
-                {m.name} <span className="text-muted-foreground">({m.code})</span>
-              </td>
-              {data.types.map((t) => (
-                <td key={t.code} className="px-3 py-1.5 text-right">
-                  {mineTypeTotal(m, t.code) ? millions(mineTypeTotal(m, t.code)) : '·'}
+          {rows.map(({ m, oil, non, po }) => {
+            const pick = pickRow(m.code, onSelect)
+            return (
+              <tr key={m.code} {...pick} className={cn('border-b last:border-0', pick.className)}>
+                <td className="px-3 py-1.5">
+                  {m.name} <span className="text-muted-foreground">({m.code})</span>
                 </td>
-              ))}
-              <td className="px-3 py-1.5 text-right font-semibold">{millions(m.total)}</td>
-            </tr>
-          ))}
+                {data.types.map((t) => (
+                  <td key={t.code} className="px-3 py-1.5 text-right">
+                    {mineTypeTotal(m, t.code) ? millions(mineTypeTotal(m, t.code)) : '·'}
+                  </td>
+                ))}
+                <td className="border-l px-3 py-1.5 text-right">{millions(non)}</td>
+                <td className="px-3 py-1.5 text-right font-semibold">{millions(m.total)}</td>
+                <td className="px-3 py-1.5 text-right text-muted-foreground">{pct(oil, m.total)}</td>
+                <td className="px-3 py-1.5 text-right">{num(po, 0)}</td>
+              </tr>
+            )
+          })}
         </tbody>
         {data.mines.length > 1 && (
           <tfoot className="border-t font-semibold">
@@ -573,7 +887,10 @@ function MineTypeTable({ data, onSelect }: { data: PoSpend; onSelect?: (code: st
                   {millions(v)}
                 </td>
               ))}
-              <td className="px-3 py-2 text-right">{millions(sum(totals))}</td>
+              <td className="border-l px-3 py-2 text-right">{millions(all.non)}</td>
+              <td className="px-3 py-2 text-right">{millions(all.total)}</td>
+              <td className="px-3 py-2 text-right">{pct(all.oil, all.total)}</td>
+              <td className="px-3 py-2 text-right">{num(all.po, 0)}</td>
             </tr>
           </tfoot>
         )}
@@ -587,17 +904,22 @@ function PriceChart({
   labels,
   oilAmount,
   litres,
+  note,
 }: {
   data: PoSpend
   labels: string[]
   oilAmount: number[]
   litres: number[]
+  note: ReturnType<typeof oilPriceNote>
 }) {
   const paid = oilAmount.map((v, i) => (litres[i] ? Math.round((v / litres[i]) * 100) / 100 : null))
   return (
     <ChartCard
-      title="ราคาต่อลิตร"
+      title={note?.title ?? 'ราคาต่อลิตร'}
+      warnKey="price"
       unit="บาท/ลิตร"
+      help={PO_HELP.price}
+      aside={note && <DecisionAside note={note} />}
       description="ราคาที่จ่าย = ยอด PO น้ำมัน ÷ ลิตร (รวม VAT) · ราคาตลาด = ดีเซล B7 บางจาก กทม. เฉลี่ยรายเดือน (ไม่รวมภาษีบำรุงท้องถิ่น)"
       empty={paid.every((v) => v === null) && data.market.every((v) => v === null)}
       rows={[['', ...labels], ['ราคาที่จ่ายใน PO', ...paid], ['ราคาตลาด B7', ...data.market]]}
@@ -624,8 +946,13 @@ function PriceChart({
 function LitresTable({ data, labels }: { data: PoSpend; labels: string[] }) {
   const mines = data.mines.filter((m) => sum(m.litres) > 0)
   if (mines.length === 0) return null
+  // ราคาเฉลี่ยต่อลิตรของเหมือง = ยอด PO น้ำมัน ÷ ลิตร (ทั้งช่วงที่เลือก)
+  const perLitre = (oil: number, litres: number) => (litres ? num(oil / litres, 2) : '·')
+  const monthTotals = labels.map((_, i) => sum(mines.map((m) => m.litres[i])))
+  const allLitres = sum(monthTotals)
+  const allOil = sum(mines.map((m) => mineOil(data, m)))
   return (
-    <ChartCard title="ลิตรแยกเหมืองและเดือน" unit="พันลิตร" description="ไม่แสดงเหมืองที่ไม่มี PO น้ำมัน">
+    <ChartCard title="ลิตรแยกเหมืองและเดือน" warnKey="litres" unit="พันลิตร" help={PO_HELP.litresTable} description="ไม่แสดงเหมืองที่ไม่มี PO น้ำมัน · เฉลี่ย บาท/ลิตร = ยอด PO น้ำมัน ÷ ลิตร ทั้งช่วงที่เลือก (รวม VAT)">
       <div className="overflow-x-auto px-2 pb-2">
         <table className="w-full min-w-[720px] text-sm tabular-nums">
           <thead className="border-b text-muted-foreground">
@@ -637,6 +964,7 @@ function LitresTable({ data, labels }: { data: PoSpend; labels: string[] }) {
                 </th>
               ))}
               <th className="px-2 py-1.5 text-right font-semibold text-foreground">รวม</th>
+              <th className="border-l px-2 py-1.5 text-right font-medium">เฉลี่ย บาท/ลิตร</th>
             </tr>
           </thead>
           <tbody>
@@ -649,9 +977,24 @@ function LitresTable({ data, labels }: { data: PoSpend; labels: string[] }) {
                   </td>
                 ))}
                 <td className="px-2 py-1 text-right font-semibold">{num(sum(m.litres) / 1000, 1)}</td>
+                <td className="border-l px-2 py-1 text-right">{perLitre(mineOil(data, m), sum(m.litres))}</td>
               </tr>
             ))}
           </tbody>
+          {mines.length > 1 && (
+            <tfoot className="border-t font-semibold">
+              <tr>
+                <td className="px-2 py-1.5">รวม</td>
+                {monthTotals.map((v, i) => (
+                  <td key={i} className="px-2 py-1.5 text-right">
+                    {v ? num(v / 1000, 1) : '·'}
+                  </td>
+                ))}
+                <td className="px-2 py-1.5 text-right">{num(allLitres / 1000, 1)}</td>
+                <td className="border-l px-2 py-1.5 text-right">{perLitre(allOil, allLitres)}</td>
+              </tr>
+            </tfoot>
+          )}
         </table>
       </div>
     </ChartCard>
@@ -664,18 +1007,28 @@ function BandChart({
   oil,
   non,
   digits = 0,
+  note,
+  focusLabel,
+  help,
 }: {
   title: string
   unit: string
   oil: number[]
   non: number[]
   digits?: number
+  /** พบ/ควรทำ/วัดผล ข้างกราฟ */
+  note?: ReturnType<typeof smallPoNote>
+  /** ป้ายบนแท่งช่วงแรก (0–10K) เมื่อ PO ใบเล็กเป็นประเด็น */
+  focusLabel?: string | null
+  help?: ChartHelp
 }) {
   return (
     <ChartCard
       title={title}
       unit={unit}
+      help={help}
       rows={[['ช่วงมูลค่า', ...BAND_LABELS], ['PO น้ำมัน', ...oil], ['PO ไม่ใช่น้ำมัน', ...non]]}
+      aside={note && <DecisionAside note={note} />}
     >
       <Chart
         type="bar"
@@ -706,6 +1059,23 @@ function BandChart({
             },
           },
           tooltip: { y: { formatter: (v) => `${num(v, digits)} ${unit}` } },
+          annotations: focusLabel
+            ? {
+                points: [
+                  {
+                    x: BAND_LABELS[0],
+                    y: oil[0] + non[0],
+                    marker: { size: 0, strokeWidth: 0, fillColor: 'transparent', strokeColor: 'transparent' },
+                    label: {
+                      text: focusLabel,
+                      offsetY: -14,
+                      borderWidth: 0,
+                      style: { background: COLOR.highlight, color: '#fff', fontSize: '11px', fontWeight: 600 },
+                    },
+                  },
+                ],
+              }
+            : { points: [] },
         })}
       />
     </ChartCard>
@@ -715,25 +1085,46 @@ function BandChart({
 type Measure = 'cnt' | 'val' | 'pcnt' | 'pval'
 type Scope = 'all' | 'oil' | 'non'
 
-function BandTable({ data }: { data: PoSpend }) {
+function BandTable({ data, onSelect }: { data: PoSpend; onSelect?: (code: string) => void }) {
   const [measure, setMeasure] = useState<Measure>('cnt')
   const [scope, setScope] = useState<Scope>('all')
+  const percent = measure === 'pcnt' || measure === 'pval'
+  const isValue = measure === 'val' || measure === 'pval'
 
-  const rowOf = (mine: PoSpendMine) => {
-    const key = measure === 'cnt' || measure === 'pcnt' ? 'cnt' : 'val'
+  /** ค่าจริงของเหมืองต่อช่วง (ใบ หรือ ล้านบาท) */
+  const raw = (mine: PoSpendMine) => {
+    const key = isValue ? 'val' : 'cnt'
     const parts = scope === 'all' ? [mine.bands.oil, mine.bands.non] : [mine.bands[scope]]
     const values = BAND_LABELS.map((_, i) => sum(parts.map((p) => p[key][i])))
-    if (measure === 'pcnt' || measure === 'pval') {
-      const total = sum(values)
-      return values.map((v) => (total ? (v / total) * 100 : 0))
-    }
-    return key === 'val' ? values.map((v) => v / 1e6) : values
+    return isValue ? values.map((v) => v / 1e6) : values
   }
-  const fmt = (v: number) =>
-    v === 0 ? '·' : measure === 'cnt' ? num(v, 0) : measure === 'val' ? num(v, 2) : `${num(v, 0)}%`
+  // เหมืองที่มี PO ในขอบเขตนี้ เรียงจากมากไปน้อย
+  const rows = data.mines
+    .map((m) => {
+      const values = raw(m)
+      return { m, values, total: sum(values) }
+    })
+    .filter((r) => r.total > 0)
+    .sort((a, b) => b.total - a.total)
+  const columnTotals = BAND_LABELS.map((_, i) => sum(rows.map((r) => r.values[i])))
+  const grand = sum(columnTotals)
+
+  const amount = (v: number) => (v === 0 ? '·' : isValue ? num(v, 2) : num(v, 0))
+  const share = (v: number, total: number) => {
+    const p = total ? (v / total) * 100 : 0
+    return p === 0 ? '·' : `${num(p, p < 10 ? 1 : 0)}%`
+  }
+  // โหมด %: ช่องที่สัดส่วนสูงมีพื้นสีเข้มขึ้น (สูงสุด 40%) มองหาช่วงที่กระจุกได้เร็ว
+  const shade = (v: number, total: number) => {
+    const p = total ? (v / total) * 100 : 0
+    return p > 0 ? { background: `color-mix(in srgb, var(--color-primary) ${Math.min(40, Math.round(p * 0.5))}%, transparent)` } : undefined
+  }
 
   return (
     <div className="rounded-xl border bg-card">
+      <div className="px-4 pt-3">
+        <ReadHelp help={PO_HELP.bandTable} label="วิธีอ่านตาราง" />
+      </div>
       <div className="flex flex-wrap gap-4 px-4 pt-3 text-sm">
         <Segment
           label="แสดง"
@@ -767,20 +1158,40 @@ function BandTable({ data }: { data: PoSpend }) {
                   {l}
                 </th>
               ))}
+              <th className="border-l px-2 py-1.5 text-right font-semibold text-foreground">รวม</th>
             </tr>
           </thead>
           <tbody>
-            {data.mines.map((m) => (
-              <tr key={m.code} className="border-b last:border-0">
-                <td className="px-2 py-1">{m.name}</td>
-                {rowOf(m).map((v, i) => (
-                  <td key={i} className="px-2 py-1 text-right">
-                    {fmt(v)}
+            {rows.map(({ m, values, total }) => {
+              const pick = pickRow(m.code, onSelect)
+              return (
+                <tr key={m.code} {...pick} className={cn('border-b last:border-0', pick.className)}>
+                  <td className="px-2 py-1">
+                    {m.name} <span className="text-muted-foreground">({m.code})</span>
+                  </td>
+                  {values.map((v, i) => (
+                    <td key={i} className="px-2 py-1 text-right" style={percent ? shade(v, total) : undefined}>
+                      {percent ? share(v, total) : amount(v)}
+                    </td>
+                  ))}
+                  <td className="border-l px-2 py-1 text-right font-semibold">{percent ? '100%' : amount(total)}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+          {rows.length > 1 && (
+            <tfoot className="border-t font-semibold">
+              <tr>
+                <td className="px-2 py-1.5">รวมทุกเหมือง</td>
+                {columnTotals.map((v, i) => (
+                  <td key={i} className="px-2 py-1.5 text-right">
+                    {percent ? share(v, grand) : amount(v)}
                   </td>
                 ))}
+                <td className="border-l px-2 py-1.5 text-right">{percent ? '100%' : amount(grand)}</td>
               </tr>
-            ))}
-          </tbody>
+            </tfoot>
+          )}
         </table>
       </div>
     </div>

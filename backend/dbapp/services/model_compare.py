@@ -48,9 +48,9 @@ class _Group:
             self.work += row["work_total"]
             self.repair += row["repair_total"]
             self.oil += row["oil_total"]
-        self.km += row["km_total"]
-        # km_liters ถูกตัดออกจากแถวไปแล้ว คิดกลับจาก ลิตร/กม. ของคันนั้น
-        self.km_liters += row["liter_per_km"] * row["km_total"]
+        # กม. เฉพาะเดือนที่เลขไมล์เชื่อได้ (km_rated) km_liters ถูกตัดออกจากแถวไปแล้ว คิดกลับจาก ลิตร/กม.
+        self.km += row["km_rated"]
+        self.km_liters += row["liter_per_km"] * row["km_rated"]
         self.failures += row["failure_count"]
         if row["percent_ma"]:
             self.percent_ma.append(row["percent_ma"])

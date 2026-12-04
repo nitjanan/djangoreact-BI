@@ -19,6 +19,8 @@ const NO_DATA = -1
 const COLD = '#e6eeee'
 const BAD = '#e8795c'
 const MID = '#f2c14e'
+/** เดือนน้อยกว่านี้ ยังดูแนวโน้ม MTBF/MTTR ไม่ได้ */
+const MIN_TREND_MONTHS = 3
 const GOOD = '#2f9e74'
 
 const thDay = (iso: string) =>
@@ -188,6 +190,10 @@ export function ReliabilityTrend({ data }: { data: Mills }) {
       {view === 'mtbf' ? (
         <ChartCard
           title="MTBF: เดินได้กี่ชั่วโมงต่อการเสีย 1 ครั้ง"
+          warnings={[
+            trend.months.length < MIN_TREND_MONTHS &&
+              `มีข้อมูลแค่ ${trend.months.length} เดือน (ควรมีอย่างน้อย ${MIN_TREND_MONTHS}) ยังดูแนวโน้มไม่ได้`,
+          ]}
           unit="ชม.เดิน/ครั้ง"
           description="ยิ่งสูงยิ่งดี · ชม.เดินของโรงที่มีเครื่องชนิดนั้น ÷ ครั้งที่เสีย"
           rows={[['ชนิดเครื่อง', ...labels], ...mtbf.map((s) => [s.name, ...s.data])]}
@@ -198,6 +204,10 @@ export function ReliabilityTrend({ data }: { data: Mills }) {
       ) : (
         <ChartCard
           title="MTTR: เสียแต่ละครั้งนานกี่ชั่วโมง"
+          warnings={[
+            trend.months.length < MIN_TREND_MONTHS &&
+              `มีข้อมูลแค่ ${trend.months.length} เดือน (ควรมีอย่างน้อย ${MIN_TREND_MONTHS}) ยังดูแนวโน้มไม่ได้`,
+          ]}
           unit="ชม./ครั้ง"
           description="ยิ่งต่ำยิ่งดี · ชม.ที่เสีย ÷ ครั้งที่เสีย"
           rows={[['ชนิดเครื่อง', ...labels], ...mttr.map((s) => [s.name, ...s.data])]}
