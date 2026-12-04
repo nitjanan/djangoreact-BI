@@ -888,6 +888,14 @@ class SyncResultSerializer(serializers.Serializer):
     result = serializers.DictField()
 
 
+class SendReportResultSerializer(serializers.Serializer):
+    period = serializers.CharField(
+        help_text="ชื่อรายงาน เช่น สรุปรายงานประจำเดือน ธันวาคม 2569 (ถึง 4 ธ.ค. 2569)"
+    )
+    sent = serializers.ListField(child=serializers.EmailField())
+    failed = serializers.ListField(child=serializers.EmailField())
+
+
 class PoSpendQuerySerializer(serializers.Serializer):
     company = serializers.CharField(help_text='รหัสบริษัท (BaseBranchCompany.code) หรือ "ALL"')
     year = serializers.IntegerField(required=False, min_value=2000, max_value=2100)

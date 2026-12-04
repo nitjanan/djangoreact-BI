@@ -189,16 +189,20 @@ def send_reports(
     subscriptions=None,
     force=False,
     output_dir=None,
+    period=None,
+    record=True,
 ):
     """ส่งรายงานของช่วงล่าสุดที่จบแล้ว
 
     subscriptions: กำหนดผู้รับเอง (เช่นปุ่มส่งทดสอบใน Admin) ไม่ระบุ = ผู้รับที่เปิดส่งความถี่นี้
     force: ส่งซ้ำได้แม้เคยส่งช่วงนี้แล้ว
     output_dir: บันทึก PDF ลงโฟลเดอร์แทนการส่งอีเมล (ใช้ตรวจหน้าตารายงาน)
+    period: กำหนดช่วงเอง (เช่นเดือนนี้ถึงวันนี้) ไม่ระบุ = ช่วงล่าสุดที่จบแล้ว
+    record: บันทึกว่าส่งช่วงนี้แล้ว · False = ไม่บันทึก (ส่งกลางเดือน ไม่กันรายงานเต็มเดือนตามรอบ)
     """
     today = today or date.today()
     now = now or datetime.now()
-    period = report_period(frequency, today)
+    period = period or report_period(frequency, today)
     result = SendResult(period)
     last_field = _last_field(frequency)
 
@@ -246,7 +250,8 @@ def send_reports(
                 logger.exception("ส่งรายงานไม่สำเร็จ: %s", sub.email)
                 result.failed.append((sub.email, str(exc)))
                 continue
-            setattr(sub, last_field, period.start)
-            sub.save(update_fields=[last_field])
+            if record:
+                setattr(sub, last_field, period.start)
+                sub.save(update_fields=[last_field])
             result.sent.append(sub.email)
     return result

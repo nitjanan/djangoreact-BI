@@ -7,6 +7,7 @@
 "ยอดสะสมเดือนนี้" ส่วนการแจ้งซ่อม/ปิดงานมีวันที่จริง นับรายสัปดาห์ได้
 """
 
+import calendar
 from dataclasses import dataclass
 from datetime import date, timedelta
 
@@ -68,9 +69,16 @@ class ReportPeriod:
         return "สรุปรายงานประจำสัปดาห์" if self.is_weekly else "สรุปรายงานประจำเดือน"
 
     @property
+    def is_partial(self):
+        """รายเดือนที่ยังไม่จบเดือน (ปุ่มส่งรายงานเดือนนี้บน dashboard)"""
+        return not self.is_weekly and self.end.day < calendar.monthrange(self.year, self.month)[1]
+
+    @property
     def label(self):
         if self.is_weekly:
             return thai_range(self.start, self.end)
+        if self.is_partial:
+            return f"{thai_month(self.year, self.month)} (ถึง {thai_date(self.end)})"
         return thai_month(self.year, self.month)
 
     @property
@@ -90,6 +98,8 @@ class ReportPeriod:
     def monthly_label(self):
         """ป้ายของตัวเลขรายเดือน"""
         if self.is_weekly:
+            return f"ยอดสะสมเดือน{thai_month(self.year, self.month)} ถึง {thai_date(self.end)}"
+        if self.is_partial:
             return f"ยอดสะสมเดือน{thai_month(self.year, self.month)} ถึง {thai_date(self.end)}"
         return f"เดือน{thai_month(self.year, self.month)}"
 
@@ -114,3 +124,12 @@ def report_period(frequency, today):
     else:
         raise ValueError(f"frequency ต้องเป็น {' หรือ '.join(FREQUENCIES)}")
     return ReportPeriod(frequency, start, end, prev_start, prev_end, end.year, end.month)
+
+
+def month_to_date_period(today):
+    """เดือนนี้ตั้งแต่วันที่ 1 ถึง today เทียบกับเดือนก่อนทั้งเดือน (ปุ่มส่งรายงานบน dashboard)"""
+    start = today.replace(day=1)
+    prev_end = start - timedelta(days=1)
+    return ReportPeriod(
+        MONTHLY, start, today, prev_end.replace(day=1), prev_end, today.year, today.month
+    )

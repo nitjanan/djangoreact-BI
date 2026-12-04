@@ -386,4 +386,8 @@ def render_pdf(report):
 
 
 def report_filename(period):
+    if getattr(period, "is_partial", False):
+        return (
+            f"fleet-report-{period.frequency}-{period.start:%Y-%m-%d}-to-{period.end:%Y-%m-%d}.pdf"
+        )
     return f"fleet-report-{period.frequency}-{period.start:%Y-%m-%d}.pdf"

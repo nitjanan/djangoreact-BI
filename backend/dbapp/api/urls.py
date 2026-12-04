@@ -29,6 +29,9 @@ urlpatterns = [
     path("sync/summary/", views.SyncSummaryView.as_view(), name="sync-summary"),
     path("sync/base/", views.SyncBaseView.as_view(), name="sync-base"),
     path("sync/webweight/", views.SyncWebweightView.as_view(), name="sync-webweight"),
+    path(
+        "reports/monthly/send/", views.SendMonthlyReportView.as_view(), name="send-monthly-report"
+    ),
     # งานอัปเดตอัตโนมัติทุกวัน (ตอบเป็นข้อความธรรมดา)
     path("update_summary_from_api/", views.update_summary_from_api, name="update-summary-from-api"),
     *router.urls,

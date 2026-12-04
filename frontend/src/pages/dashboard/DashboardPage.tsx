@@ -4,6 +4,7 @@ import {
   useCarDepartments,
   useDashboard,
   useMills,
+  useSendMonthlyReport,
   useSyncAll,
   useSyncWebweight,
 } from "@/api/hooks";
@@ -54,6 +55,7 @@ export default function DashboardPage() {
   const dashboard = useDashboard(params.query);
   const sync = useSyncAll();
   const syncWeight = useSyncWebweight();
+  const sendReport = useSendMonthlyReport();
 
   const data = dashboard.data;
   const company = me.companies.find((c) => c.code === params.company);
@@ -129,6 +131,31 @@ export default function DashboardPage() {
       },
       error: (err: Error) => `อัปเดต webweight ไม่สำเร็จ: ${err.message}`,
     });
+
+  // ส่งรายงานเดือนนี้ (วันที่ 1 ถึงวันนี้) ให้ผู้รับรายเดือนใน Admin > ผู้รับรายงานทางอีเมล
+  const runSendReport = () => {
+    if (
+      !window.confirm(
+        "ส่งรายงานสรุปของเดือนนี้ (ตั้งแต่วันที่ 1 ถึงวันนี้) เป็น PDF ทางอีเมล ให้ผู้รับรายเดือนทุกคนที่ตั้งไว้ใน Admin ตอนนี้เลยหรือไม่?",
+      )
+    )
+      return;
+    toast.promise(sendReport.mutateAsync(), {
+      loading: "กำลังสร้างรายงาน PDF และส่งอีเมล…",
+      success: (res) => {
+        const parts = [];
+        if (res.sent.length) parts.push(`ส่งแล้ว ${res.sent.length} คน`);
+        if (res.failed.length)
+          parts.push(`ส่งไม่สำเร็จ: ${res.failed.join(", ")}`);
+        if (!parts.length)
+          parts.push(
+            "ยังไม่มีผู้รับรายเดือน เพิ่มได้ที่ Admin > ผู้รับรายงานทางอีเมล",
+          );
+        return { message: res.period, description: parts.join(" · ") };
+      },
+      error: (err: Error) => `ส่งรายงานไม่สำเร็จ: ${err.message}`,
+    });
+  };
 
   if (!params.query) {
     return (
@@ -232,6 +259,8 @@ export default function DashboardPage() {
                 onSync={runSync}
                 syncingWeight={syncWeight.isPending}
                 onSyncWeight={runSyncWeight}
+                sendingReport={sendReport.isPending}
+                onSendReport={runSendReport}
               />
 
               {/* ตัวเลขสรุปของทุกคันในตัวกรอง: ตัวหลัก 1 + ตัวรอง 4 (งานซ่อม — โรงโม่มีตัวเลขการผลิตแยกในส่วนการผลิต) */}

@@ -145,6 +145,13 @@ export function useSyncAll() {
   })
 }
 
+/** ปุ่ม "ส่งรายงานเดือนนี้" (เฉพาะ superuser) — ส่ง PDF สรุปเดือนนี้ (วันที่ 1 ถึงวันนี้) ให้ผู้รับรายเดือนใน Admin */
+export function useSendMonthlyReport() {
+  return useMutation({
+    mutationFn: () => unwrap(api.POST('/api/reports/monthly/send/')),
+  })
+}
+
 /** ข้อมูลหน้า Mine PO Spend (backend: dbapp/services/po_spend.py) */
 export type PoSpendType = { code: string; name: string; is_oil: boolean }
 export type PoSpendDriver = {
