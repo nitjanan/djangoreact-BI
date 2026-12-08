@@ -1,7 +1,11 @@
 from django import forms
 from django.contrib import admin, messages
+from django.contrib.auth import get_user_model
+from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
+from django.contrib.auth.hashers import identify_hasher
 from django.db import models
 from django.forms import CheckboxSelectMultiple
+from import_export import resources
 from import_export.admin import ImportExportModelAdmin
 
 from dbapp.forms import BaseCarAdminForm
@@ -173,7 +177,14 @@ class SummaryCarJobAdmin(ImportExportModelAdmin):
     list_per_page = 20
 
 
-class ReportSubscriptionAdmin(admin.ModelAdmin):
+class ReportSubscriptionAdmin(ImportExportModelAdmin):
+    # import = เพิ่ม/แก้ผู้รับได้ทีละมาก → ต้องมีสิทธิ์ add + change เหมือนกรอกฟอร์ม
+    def has_import_permission(self, request):
+        return self.has_add_permission(request) and self.has_change_permission(request)
+
+    def has_export_permission(self, request):
+        return self.has_view_permission(request)
+
     list_display = [
         "email",
         "name",
@@ -367,6 +378,55 @@ class SummaryProductionAdmin(admin.ModelAdmin):
     def has_change_permission(self, request, obj=None):
         return False  # ข้อมูลจาก webweight แก้ที่ต้นทาง
 
+
+class UserResource(resources.ModelResource):
+    """Import/Export User — คอลัมน์ password รับได้ทั้งรหัสผ่านปกติและ hash
+
+    - ใส่รหัสผ่านปกติ → hash ให้อัตโนมัติ
+    - ใส่ hash เดิม (จากไฟล์ export) → ใช้ตามนั้น
+    - เว้นว่าง → user เดิมใช้รหัสเดิม, user ใหม่ login ไม่ได้จนกว่าจะตั้งรหัส
+    """
+
+    class Meta:
+        model = get_user_model()
+
+    def import_field(self, field, obj, data, is_m2m=False, **kwargs):
+        if field.attribute != "password":
+            return super().import_field(field, obj, data, is_m2m, **kwargs)
+        raw = data.get(field.column_name)
+        raw = "" if raw is None else str(raw).strip()
+        if not raw:
+            return  # ว่าง → ไม่แตะรหัสผ่านเดิม
+        try:
+            identify_hasher(raw)
+            obj.password = raw  # เป็น hash อยู่แล้ว
+        except ValueError:
+            obj.set_password(raw)  # รหัสผ่านปกติ → hash
+
+    def before_save_instance(self, instance, using_transactions, dry_run):
+        if not instance.password:
+            instance.set_unusable_password()
+
+
+class UserImportExportAdmin(ImportExportModelAdmin, BaseUserAdmin):
+    """หน้า User เดิมของ Django + ปุ่ม Import/Export (เฉพาะ superuser)
+
+    จำกัดเฉพาะ superuser เพราะไฟล์มี password hash / is_superuser / groups —
+    ถ้า staff ทั่วไป import ได้ จะตั้งตัวเองเป็น superuser ได้
+    """
+
+    resource_class = UserResource
+
+    def has_import_permission(self, request):
+        return request.user.is_superuser
+
+    def has_export_permission(self, request):
+        return request.user.is_superuser
+
+
+User = get_user_model()
+admin.site.unregister(User)
+admin.site.register(User, UserImportExportAdmin)
 
 admin.site.register(BaseAffiliatedCompany, BaseAffiliatedCompanyAdmin)
 admin.site.register(BaseBranchCompany, BaseBranchCompanyAdmin)
