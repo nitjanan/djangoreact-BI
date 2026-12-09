@@ -136,22 +136,31 @@ export default function DashboardPage() {
   const runSendReport = () => {
     if (
       !window.confirm(
-        "ส่งรายงานสรุปของเดือนนี้ (ตั้งแต่วันที่ 1 ถึงวันนี้) เป็น PDF ทางอีเมล ให้ผู้รับรายเดือนทุกคนที่ตั้งไว้ใน Admin ตอนนี้เลยหรือไม่?",
+        "ส่งรายงานสรุปของเดือนนี้ (ตั้งแต่วันที่ 1 ถึงวันนี้) เป็น PDF ทางอีเมล ให้ผู้รับรายเดือนใน Admin ที่ยังไม่ได้รับจากปุ่มนี้ในเดือนนี้ ตอนนี้เลยหรือไม่?\n\n(คนที่ได้รับแล้วในเดือนนี้จะไม่ได้ซ้ำ)",
       )
     )
       return;
+    // server ส่งเบื้องหลังแล้วตอบทันที (ผู้รับหลายสิบคนใช้เวลาหลายนาที) ผลการส่งไปทางอีเมลของผู้กด
     toast.promise(sendReport.mutateAsync(), {
-      loading: "กำลังสร้างรายงาน PDF และส่งอีเมล…",
+      loading: "กำลังเริ่มส่งรายงาน…",
       success: (res) => {
-        const parts = [];
-        if (res.sent.length) parts.push(`ส่งแล้ว ${res.sent.length} คน`);
-        if (res.failed.length)
-          parts.push(`ส่งไม่สำเร็จ: ${res.failed.join(", ")}`);
-        if (!parts.length)
-          parts.push(
-            "ยังไม่มีผู้รับรายเดือน เพิ่มได้ที่ Admin > ผู้รับรายงานทางอีเมล",
-          );
-        return { message: res.period, description: parts.join(" · ") };
+        if (!res.recipients)
+          return {
+            message: res.period,
+            description: res.already_sent
+              ? `ผู้รับรายเดือนทั้ง ${res.already_sent} คนได้รับรายงานเดือนนี้แล้ว ไม่ได้ส่งซ้ำ · เพิ่มผู้รับใหม่ได้ที่ Admin > ผู้รับรายงานทางอีเมล`
+              : "ยังไม่มีผู้รับรายเดือน เพิ่มได้ที่ Admin > ผู้รับรายงานทางอีเมล",
+          };
+        const result = res.notify_email
+          ? `สรุปผลการส่งจะส่งไปที่ ${res.notify_email}`
+          : "บัญชีนี้ไม่มีอีเมล ดูผลการส่งใน log ของ server";
+        const skipped = res.already_sent
+          ? ` (ข้าม ${res.already_sent} คนที่ได้รับแล้วในเดือนนี้)`
+          : "";
+        return {
+          message: res.period,
+          description: `กำลังส่งให้ ${res.recipients} คนเบื้องหลัง${skipped} อาจใช้เวลาหลายนาที · ${result}`,
+        };
       },
       error: (err: Error) => `ส่งรายงานไม่สำเร็จ: ${err.message}`,
     });

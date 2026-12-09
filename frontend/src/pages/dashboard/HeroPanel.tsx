@@ -305,7 +305,7 @@ export function HeroPanel({
               <Button
                 onClick={onSendReport}
                 disabled={sendingReport}
-                title="ส่งรายงานสรุปของเดือนนี้ (วันที่ 1 ถึงวันนี้) เป็น PDF ทางอีเมล ให้ผู้รับรายเดือนที่ตั้งไว้ใน Admin"
+                title="ส่งรายงานสรุปของเดือนนี้ (วันที่ 1 ถึงวันนี้) เป็น PDF ทางอีเมล ให้ผู้รับรายเดือนใน Admin ที่ยังไม่ได้รับในเดือนนี้ (เช่น ผู้รับที่เพิ่มใหม่)"
                 className="bg-signal text-signal-foreground hover:bg-signal/90"
               >
                 {sendingReport ? <Loader2 className="animate-spin" /> : <Mail />}

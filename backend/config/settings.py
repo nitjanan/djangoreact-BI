@@ -173,6 +173,8 @@ EMAIL_USE_TLS = True
 EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD")
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "webmaster@localhost")
+# ไม่ตั้ง = รอ SMTP ไม่มีกำหนด ถ้า server อีเมลค้าง การส่งรายงานจะค้างไปด้วย
+EMAIL_TIMEOUT = int(env_str("EMAIL_TIMEOUT", "30"))
 
 # --- External API (webstock) ---
 # ใบแจ้งซ่อมยังทดสอบกับ webstock บนเครื่อง local: เว้นว่างเพื่อใช้ BaseAPI ในฐานข้อมูล

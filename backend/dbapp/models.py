@@ -774,6 +774,11 @@ class ReportSubscription(models.Model):
     last_monthly_period = models.DateField(
         null=True, blank=True, editable=False, verbose_name="ส่งรายเดือนล่าสุด (ช่วงเริ่ม)"
     )
+    # วันที่ 1 ของเดือนที่ปุ่ม "ส่งรายงานเดือนนี้" ส่งให้แล้ว กดซ้ำในเดือนเดียวกันส่งเฉพาะผู้รับใหม่
+    # แยกจาก last_monthly_period เพื่อไม่กันรายงานเต็มเดือนตามรอบวันที่ 1 ของเดือนถัดไป
+    last_month_to_date_period = models.DateField(
+        null=True, blank=True, editable=False, verbose_name="ส่งด้วยปุ่มเดือนนี้ล่าสุด (เดือน)"
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

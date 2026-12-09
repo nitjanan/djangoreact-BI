@@ -1887,8 +1887,15 @@ export interface components {
         SendReportResult: {
             /** @description ชื่อรายงาน เช่น สรุปรายงานประจำเดือน ธันวาคม 2569 (ถึง 4 ธ.ค. 2569) */
             period: string;
-            sent: string[];
-            failed: string[];
+            /** @description จำนวนผู้รับที่กำลังส่งให้ครั้งนี้ (ยังไม่ได้รับจากปุ่มนี้ในเดือนนี้) · 0 = ไม่ได้ส่ง */
+            recipients: number;
+            /** @description จำนวนผู้รับรายเดือนที่ได้รับจากปุ่มนี้ในเดือนนี้แล้ว (ข้าม) */
+            already_sent: number;
+            /**
+             * Format: email
+             * @description อีเมลที่จะได้รับสรุปผลการส่ง (อีเมลของผู้กด) · null = ไม่มีอีเมล
+             */
+            notify_email: string | null;
         };
         SeriesChart: {
             labels: string[];
@@ -2463,7 +2470,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            200: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 
-from django.core.mail import EmailMultiAlternatives
+from django.core.mail import EmailMultiAlternatives, get_connection
 from django.template.loader import render_to_string
 
 from dbapp.models import ReportSubscription
@@ -221,37 +221,49 @@ def send_reports(
             continue
         groups.setdefault(_company_key(sub) if sub else (), []).append(sub)
 
-    for company_ids, subs in groups.items():
-        report = build_report(period, list(company_ids) or None, now=now)
-        pdf = render_pdf(report)
-        filename = report_filename(period)
+    # ใช้การเชื่อมต่อ SMTP เดียวกันทุกฉบับ: เปิดใหม่ทุกฉบับใช้ ~1.5 วินาที (TLS + login)
+    # ผู้รับ 50 คนจึงช้าเกินเวลาที่ server/proxy รอ
+    connection = get_connection() if output_dir is None else None
+    try:
+        for company_ids, subs in groups.items():
+            report = build_report(period, list(company_ids) or None, now=now)
+            pdf = render_pdf(report)
+            filename = report_filename(period)
 
-        if output_dir is not None:
-            suffix = "-".join(company_ids) if company_ids else "all"
-            path = Path(output_dir) / filename.replace(".pdf", f"-{suffix}.pdf")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(pdf)
-            result.files.append(path)
-            continue
-
-        subject = f"[STG] {period.title} {period.label}"
-        expires_at = now + login_link.valid_for(frequency)
-        for sub in subs:
-            user = login_link.user_for_email(sub.email) if sub.auto_login else None
-            login = None
-            if user is not None:
-                login = (user, login_link.make_token(user, expires_at), expires_at)
-            message = EmailMultiAlternatives(subject, email_body(report, login), to=[sub.email])
-            message.attach_alternative(email_html(report, login), "text/html")
-            message.attach(filename, pdf, "application/pdf")
-            try:
-                message.send()
-            except Exception as exc:  # ส่งไม่ได้คนหนึ่ง คนอื่นยังได้รับ
-                logger.exception("ส่งรายงานไม่สำเร็จ: %s", sub.email)
-                result.failed.append((sub.email, str(exc)))
+            if output_dir is not None:
+                suffix = "-".join(company_ids) if company_ids else "all"
+                path = Path(output_dir) / filename.replace(".pdf", f"-{suffix}.pdf")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(pdf)
+                result.files.append(path)
                 continue
-            if record:
-                setattr(sub, last_field, period.start)
-                sub.save(update_fields=[last_field])
-            result.sent.append(sub.email)
+
+            subject = f"[STG] {period.title} {period.label}"
+            expires_at = now + login_link.valid_for(frequency)
+            for sub in subs:
+                user = login_link.user_for_email(sub.email) if sub.auto_login else None
+                login = None
+                if user is not None:
+                    login = (user, login_link.make_token(user, expires_at), expires_at)
+                message = EmailMultiAlternatives(
+                    subject, email_body(report, login), to=[sub.email], connection=connection
+                )
+                message.attach_alternative(email_html(report, login), "text/html")
+                message.attach(filename, pdf, "application/pdf")
+                try:
+                    # เปิดค้างไว้ส่งฉบับต่อ ๆ ไป (เปิดอยู่แล้ว = ไม่ทำอะไร) · เปิดใหม่หลังฉบับก่อนล้ม
+                    connection.open()
+                    message.send()
+                except Exception as exc:  # ส่งไม่ได้คนหนึ่ง คนอื่นยังได้รับ
+                    logger.exception("ส่งรายงานไม่สำเร็จ: %s", sub.email)
+                    result.failed.append((sub.email, str(exc)))
+                    connection.close()  # การเชื่อมต่ออาจเสียแล้ว ฉบับถัดไปเปิดใหม่
+                    continue
+                if record:
+                    setattr(sub, last_field, period.start)
+                    sub.save(update_fields=[last_field])
+                result.sent.append(sub.email)
+    finally:
+        if connection is not None:
+            connection.close()
     return result

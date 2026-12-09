@@ -291,12 +291,14 @@ def test_superuser_button_sends_this_month_to_date(fleet, monkeypatch):
             return date(2026, 12, 4)
 
     monkeypatch.setattr(views, "date", FakeDate)
+    started = []
+    monkeypatch.setattr(views, "_start_background", lambda job: (started.append(job), job()))
     subscribe("monthly@example.com")
     subscribe("weekly-only@example.com", monthly=False)
     api = APIClient()
     url = "/api/reports/monthly/send/"
 
-    user = User.objects.create_user("boss", password="x")
+    user = User.objects.create_user("boss", password="x", email="boss@example.com")
     api.force_authenticate(user)
     assert api.post(url).status_code == 403
     assert mail.outbox == []
@@ -304,18 +306,93 @@ def test_superuser_button_sends_this_month_to_date(fleet, monkeypatch):
     user.is_superuser = True
     user.save()
     res = api.post(url)
-    assert res.status_code == 200
+    # ส่งเบื้องหลัง ตอบทันที (ผู้รับหลายสิบคนรอในคำขอไม่ไหว -> 503 จาก server)
+    assert res.status_code == 202
     body = res.json()
     assert body["period"] == "สรุปรายงานประจำเดือน ธันวาคม 2569 (ถึง 4 ธ.ค. 2569)"
-    assert body["sent"] == ["monthly@example.com"]
+    assert body["recipients"] == 1
+    assert body["already_sent"] == 0
+    assert body["notify_email"] == "boss@example.com"
+    assert [m.to for m in mail.outbox] == [["monthly@example.com"], ["boss@example.com"]]
     assert mail.outbox[0].subject == "[STG] สรุปรายงานประจำเดือน ธันวาคม 2569 (ถึง 4 ธ.ค. 2569)"
     filename, content, _ = mail.outbox[0].attachments[0]
     assert filename == "fleet-report-monthly-2026-12-01-to-2026-12-04.pdf"
     assert content.startswith(b"%PDF")
+    assert "ส่งแล้ว 1 คน" in mail.outbox[1].body
 
-    # กดซ้ำส่งอีกได้ และไม่บันทึกว่าส่งเดือนนี้แล้ว (รายงานเต็มเดือนวันที่ 1 ม.ค. ยังส่งตามปกติ)
-    assert api.post(url).json()["sent"] == ["monthly@example.com"]
-    assert ReportSubscription.objects.get(email="monthly@example.com").last_monthly_period is None
+    sub = ReportSubscription.objects.get(email="monthly@example.com")
+    assert sub.last_month_to_date_period == date(2026, 12, 1)
+    # ไม่แตะ last_monthly_period: รายงานเต็มเดือน ธ.ค. วันที่ 1 ม.ค. ยังส่งตามปกติ
+    assert sub.last_monthly_period is None
+
+    # กดซ้ำในเดือนเดียวกัน: ไม่ส่งซ้ำ ไม่เริ่มงานเบื้องหลัง
+    started.clear()
+    body = api.post(url).json()
+    assert (body["recipients"], body["already_sent"]) == (0, 1)
+    assert started == [] and len(mail.outbox) == 2
+
+    # เพิ่มผู้รับใหม่ระหว่างเดือน: กดแล้วส่งเฉพาะคนใหม่
+    subscribe("new@example.com")
+    body = api.post(url).json()
+    assert (body["recipients"], body["already_sent"]) == (1, 1)
+    assert [m.to for m in mail.outbox[2:]] == [["new@example.com"], ["boss@example.com"]]
+
+    # เดือนใหม่: ทุกคนได้อีกครั้ง
+    class NextMonth(date):
+        @classmethod
+        def today(cls):
+            return date(2027, 1, 5)
+
+    monkeypatch.setattr(views, "date", NextMonth)
+    assert api.post(url).json()["recipients"] == 2
+
+
+def test_month_to_date_button_retries_failed_recipients(fleet, monkeypatch):
+    import dbapp.api.views as views
+
+    monkeypatch.setattr(views, "_start_background", lambda job: job())
+    subscribe("ok@example.com")
+    subscribe("broken@example.com")
+    original = EmailMessage.send
+
+    def send(self, *args, **kwargs):
+        if self.to == ["broken@example.com"]:
+            raise OSError("mailbox unavailable")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(EmailMessage, "send", send)
+    api = APIClient()
+    api.force_authenticate(User.objects.create_superuser("root", password="x"))
+    url = "/api/reports/monthly/send/"
+
+    assert api.post(url).json()["recipients"] == 2
+    assert (
+        ReportSubscription.objects.get(email="broken@example.com").last_month_to_date_period is None
+    )
+    # กดอีกครั้ง: ส่งให้เฉพาะคนที่ล้ม
+    monkeypatch.setattr(EmailMessage, "send", original)
+    body = api.post(url).json()
+    assert (body["recipients"], body["already_sent"]) == (1, 1)
+    assert mail.outbox[-1].to == ["broken@example.com"]
+
+
+def test_send_reports_reuses_one_smtp_connection(fleet, monkeypatch):
+    from django.core.mail.backends.locmem import EmailBackend
+
+    opened = []
+    original_open = EmailBackend.open
+
+    def count_open(self):
+        opened.append(self)
+        return original_open(self)
+
+    monkeypatch.setattr(EmailBackend, "open", count_open)
+    for i in range(5):
+        subscribe(f"user{i}@example.com")
+    result = send_reports("monthly", today=date(2026, 12, 1), force=True)
+    assert len(result.sent) == 5
+    assert len({id(c) for c in opened}) == 1  # การเชื่อมต่อเดียวทั้ง 5 ฉบับ
+    assert all(m.connection is opened[0] for m in mail.outbox)
 
 
 def test_month_to_date_period():

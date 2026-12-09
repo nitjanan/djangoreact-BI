@@ -1,4 +1,6 @@
 import ipaddress
+import logging
+import threading
 from datetime import date
 
 from django.conf import settings
@@ -6,6 +8,7 @@ from django.contrib.auth import authenticate, get_user_model, login, logout
 from django.contrib.auth.forms import PasswordResetForm, SetPasswordForm
 from django.contrib.auth.tokens import default_token_generator
 from django.core.mail import send_mail
+from django.db import connections
 from django.http import HttpResponse
 from django.utils.crypto import constant_time_compare
 from django.utils.decorators import method_decorator
@@ -36,6 +39,8 @@ from dbapp.services.mills import build_mills, default_year
 from dbapp.services.po_spend import build_po_spend
 
 from . import serializers as s
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------- auth
 
@@ -428,27 +433,92 @@ class SyncBaseView(APIView):
         return Response({"status": "ok", "result": sync.sync_base_data()})
 
 
+def _start_background(job):
+    """รันงานยาวนอกคำขอ (test เปลี่ยนเป็นรันทันที)"""
+
+    def run():
+        try:
+            job()
+        finally:
+            connections.close_all()  # thread นี้เปิดการเชื่อมต่อฐานข้อมูลของตัวเอง
+
+    threading.Thread(target=run, name="send-monthly-report").start()
+
+
+def _send_monthly_report(period, sub_ids, notify_email):
+    """ส่งรายงานเดือนนี้ให้ผู้รับที่จองไว้ แล้วสรุปผลทางอีเมลให้ superuser ที่กดปุ่ม (ถ้ามีอีเมล)
+
+    ผู้รับที่ส่งไม่สำเร็จ ล้างเครื่องหมายว่าส่งแล้ว ให้กดอีกครั้งส่งให้ใหม่ได้
+    """
+    from dbapp.models import ReportSubscription
+    from dbapp.reports.period import MONTHLY
+    from dbapp.reports.send import send_reports
+
+    title = f"{period.title} {period.label}"
+    subs = ReportSubscription.objects.filter(pk__in=sub_ids)
+    try:
+        result = send_reports(MONTHLY, period=period, subscriptions=subs, force=True, record=False)
+    except Exception:
+        logger.exception("ส่งรายงานเดือนนี้ไม่สำเร็จ")
+        subs.update(last_month_to_date_period=None)
+        lines = ["ส่งรายงานไม่สำเร็จ เกิดข้อผิดพลาดก่อนส่งอีเมล ดูรายละเอียดใน log ของ server"]
+    else:
+        failed = [email for email, _ in result.failed]
+        if failed:
+            subs.filter(email__in=failed).update(last_month_to_date_period=None)
+        logger.info("ส่งรายงานเดือนนี้: ส่งแล้ว %d คน, ไม่สำเร็จ %d คน", len(result.sent), len(failed))
+        lines = [f"ส่งแล้ว {len(result.sent)} คน"]
+        lines += [f"- {email}" for email in result.sent]
+        if failed:
+            lines += ["", f"ส่งไม่สำเร็จ {len(failed)} คน (กดปุ่มอีกครั้งเพื่อส่งให้ใหม่):"]
+            lines += [f"- {email}" for email in failed]
+    if notify_email:
+        try:
+            body = "\n".join(lines) + "\n"
+            send_mail(f"[STG] ผลการส่ง{title}", body, None, [notify_email])
+        except Exception:
+            logger.exception("ส่งอีเมลสรุปผลไม่สำเร็จ: %s", notify_email)
+
+
 class SendMonthlyReportView(APIView):
     permission_classes = [IsSuperUser]
 
     """ปุ่ม "ส่งรายงานเดือนนี้": ส่ง PDF สรุปเดือนนี้ (วันที่ 1 ถึงวันนี้) ให้ผู้รับรายเดือนใน Admin
 
-    ส่งทุกครั้งที่กด และไม่บันทึกว่าส่งแล้ว รายงานเต็มเดือนตามรอบ (send_fleet_reports monthly
-    วันที่ 1 ของเดือนถัดไป) จึงยังส่งตามปกติ · ไม่ดึงข้อมูลใหม่ก่อนส่ง
+    ใช้ตอนเพิ่มผู้รับใหม่ระหว่างเดือน ให้เข้า dashboard ได้เลยจากลิงก์ในอีเมล
+    ผู้รับแต่ละคนได้จากปุ่มนี้เดือนละครั้ง กดซ้ำในเดือนเดียวกันส่งเฉพาะผู้รับที่ยังไม่ได้
+    (บันทึกใน last_month_to_date_period แยกจาก last_monthly_period
+    รายงานเต็มเดือนตามรอบ วันที่ 1 ของเดือนถัดไป จึงยังส่งตามปกติ) · ไม่ดึงข้อมูลใหม่ก่อนส่ง
+
+    ส่งเบื้องหลังแล้วตอบ 202 ทันที: ผู้รับหลายสิบคนใช้เวลาเกินที่ server/proxy รอ (เคยได้ 503)
+    ผลการส่งไปทางอีเมลของผู้กด และใน log
     """
 
-    @extend_schema(request=None, responses=s.SendReportResultSerializer)
+    @extend_schema(request=None, responses={202: s.SendReportResultSerializer})
     def post(self, request):
-        from dbapp.reports.period import MONTHLY, month_to_date_period
-        from dbapp.reports.send import send_reports
+        from django.db import transaction
+
+        from dbapp.models import ReportSubscription
+        from dbapp.reports.period import month_to_date_period
 
         period = month_to_date_period(date.today())
-        result = send_reports(MONTHLY, period=period, force=True, record=False)
+        monthly = ReportSubscription.objects.filter(is_active=True, monthly=True)
+        # จองผู้รับที่ยังไม่ได้ในเดือนนี้ก่อนเริ่มส่ง กดซ้ำระหว่างกำลังส่งจะไม่ส่งซ้ำ
+        with transaction.atomic():
+            pending = monthly.exclude(last_month_to_date_period=period.start).select_for_update()
+            sub_ids = list(pending.values_list("pk", flat=True))
+            ReportSubscription.objects.filter(pk__in=sub_ids).update(
+                last_month_to_date_period=period.start
+            )
+        notify_email = request.user.email or None
+        if sub_ids:
+            _start_background(lambda: _send_monthly_report(period, sub_ids, notify_email))
         return Response(
             {
                 "period": f"{period.title} {period.label}",
-                "sent": result.sent,
-                # ไม่ส่ง str(exception) กลับไป กันรายละเอียดภายใน (SMTP) หลุด — ดูใน log แทน
-                "failed": [email for email, _ in result.failed],
-            }
+                "recipients": len(sub_ids),
+                "already_sent": monthly.count() - len(sub_ids),
+                "notify_email": notify_email,
+            },
+            status=status.HTTP_202_ACCEPTED,
         )

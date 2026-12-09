@@ -892,8 +892,13 @@ class SendReportResultSerializer(serializers.Serializer):
     period = serializers.CharField(
         help_text="ชื่อรายงาน เช่น สรุปรายงานประจำเดือน ธันวาคม 2569 (ถึง 4 ธ.ค. 2569)"
     )
-    sent = serializers.ListField(child=serializers.EmailField())
-    failed = serializers.ListField(child=serializers.EmailField())
+    recipients = serializers.IntegerField(
+        help_text="จำนวนผู้รับที่กำลังส่งให้ครั้งนี้ (ยังไม่ได้รับจากปุ่มนี้ในเดือนนี้) · 0 = ไม่ได้ส่ง"
+    )
+    already_sent = serializers.IntegerField(help_text="จำนวนผู้รับรายเดือนที่ได้รับจากปุ่มนี้ในเดือนนี้แล้ว (ข้าม)")
+    notify_email = serializers.EmailField(
+        allow_null=True, help_text="อีเมลที่จะได้รับสรุปผลการส่ง (อีเมลของผู้กด) · null = ไม่มีอีเมล"
+    )
 
 
 class PoSpendQuerySerializer(serializers.Serializer):
