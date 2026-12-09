@@ -196,13 +196,18 @@ class ReportSubscriptionAdmin(ImportExportModelAdmin):
         "login_user",
         "last_weekly_period",
         "last_monthly_period",
+        "last_month_to_date_period",
     ]
     list_filter = ["is_active", "weekly", "monthly", "auto_login"]
     search_fields = ["email", "name"]
     formfield_overrides = {
         models.ManyToManyField: {"widget": CheckboxSelectMultiple},
     }
-    readonly_fields = ["last_weekly_period", "last_monthly_period"]
+    readonly_fields = [
+        "last_weekly_period",
+        "last_monthly_period",
+        "last_month_to_date_period",
+    ]
     actions = ["send_weekly_now", "send_monthly_now"]
 
     @admin.display(description="user ที่ใช้ลิงก์อัตโนมัติ")
