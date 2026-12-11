@@ -23,6 +23,7 @@ from dbapp.models import (
 )
 
 from .mills_detail import _mapped_machines, _site_cars
+from .repair_doc_parts import with_parts
 from .sync_production import LOSS_CATEGORY_TYPES
 
 MAIN_LINE = 1
@@ -104,9 +105,10 @@ def wear_parts(company_ids, sites, year, mills, months=(1, 12)):
     by_car = defaultdict(lambda: defaultdict(float))
     parts = defaultdict(lambda: {"amount": 0.0, "qty": 0.0, "count": 0, "unit": "", "group": ""})
     total = 0.0
-    for d in SummaryRepairDoc.objects.filter(cond, year=year, month__range=months).values(
-        "branch_company_id", "car_id", "car_dep_id", "month", "parts"
-    ):
+    docs = SummaryRepairDoc.objects.filter(cond, year=year, month__range=months).values(
+        "id", "branch_company_id", "car_id", "car_dep_id", "month"
+    )
+    for d in with_parts(docs):
         key = (d["branch_company_id"], d["car_id"])
         in_dept = d["car_dep_id"] == MILL_CAR_DEP and d["branch_company_id"] in company_ids
         if not in_dept and key not in all_keys:
@@ -719,9 +721,10 @@ def wear_intervals(sites, start, end, min_scale_coverage):
     # (site, group) -> {date: บาท}
     issued = defaultdict(lambda: defaultdict(float))
     names = defaultdict(lambda: defaultdict(float))  # (site, group) -> {ชื่ออะไหล่: บาท}
-    for d in SummaryRepairDoc.objects.filter(
+    docs = SummaryRepairDoc.objects.filter(
         car_id__in={c for _, c in site_of}, docdat__range=(start, end)
-    ).values("branch_company_id", "car_id", "docdat", "parts"):
+    ).values("id", "branch_company_id", "car_id", "docdat")
+    for d in with_parts(docs):
         for site_id in site_of.get((d["branch_company_id"], d["car_id"]), ()):
             for p in d["parts"] or []:
                 group = wear_group((p.get("name") or "").strip())

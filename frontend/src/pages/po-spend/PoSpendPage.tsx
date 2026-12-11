@@ -126,7 +126,7 @@ export default function PoSpendPage() {
 }
 
 /** เวลาอัปเดตข้อมูลจาก webstock ล่าสุด (ยอด PO อัปเดตพร้อมกัน) */
-function SyncedAt({ at }: { at: string | null }) {
+export function SyncedAt({ at }: { at: string | null }) {
   return (
     <span className="inline-flex items-center gap-1 text-muted-foreground">
       <Clock className="size-3.5" aria-hidden />
@@ -180,11 +180,12 @@ const GROUP_LABEL: Record<string, string> = { '': 'ทั้งปี', คร�
  * ปี + ช่วงเวลา: ปุ่มเลือกแบบ (ทั้งปี / ครึ่งปี / ไตรมาส / เดือน) แล้วเลือกช่วงย่อยในแบบนั้น
  * ตัวเลือกช่วงเดือนเดียวกับหน้า Maintenance (PERIOD_OPTIONS)
  */
-function PeriodPicker({
+export function PeriodPicker({
   data,
   onChange,
 }: {
-  data: PoSpend
+  /** ใช้ได้กับทุกหน้าที่ backend ส่งปี/ช่วงเดือนแบบเดียวกับ /api/po-spend/ */
+  data: Pick<PoSpend, 'year' | 'years' | 'month_from' | 'month_to' | 'last_month'>
   onChange: (year: number, from: number | null, to: number | null) => void
 }) {
   const wholeYear = data.month_from === 1 && data.month_to === data.last_month

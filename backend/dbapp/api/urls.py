@@ -24,6 +24,36 @@ urlpatterns = [
     path("dashboard/", views.DashboardView.as_view(), name="dashboard"),
     path("po-spend/", views.PoSpendView.as_view(), name="po-spend"),
     path("mills/", views.MillsView.as_view(), name="mills"),
+    path(
+        "machine-maintenance/",
+        views.MachineMaintenanceView.as_view(),
+        name="machine-maintenance",
+    ),
+    path(
+        "machine-maintenance/machines/",
+        views.MachineMaintenanceMachinesView.as_view(),
+        name="machine-maintenance-machines",
+    ),
+    path(
+        "machine-maintenance/registry/",
+        views.MachineMaintenanceRegistryView.as_view(),
+        name="machine-maintenance-registry",
+    ),
+    path(
+        "machine-maintenance/registry/lines/",
+        views.MachineMaintenanceRegistryLinesView.as_view(),
+        name="machine-maintenance-registry-lines",
+    ),
+    path(
+        "machine-maintenance/machine-report/",
+        views.MachineReportView.as_view(),
+        name="machine-maintenance-machine-report",
+    ),
+    path(
+        "machine-maintenance/materials/",
+        views.MaterialGroupsView.as_view(),
+        name="machine-maintenance-materials",
+    ),
     path("car-history/<int:car_id>/", views.CarHistoryView.as_view(), name="car-history"),
     path("sync/", views.SyncAllView.as_view(), name="sync-all"),
     path("sync/summary/", views.SyncSummaryView.as_view(), name="sync-summary"),

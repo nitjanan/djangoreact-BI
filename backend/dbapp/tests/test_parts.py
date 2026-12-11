@@ -6,13 +6,16 @@ from dbapp.models import (
     BaseBranchCompany,
     BaseCar,
     BaseCarDepartment,
+    StockItem,
     SummaryMaintenance,
     SummaryMaintenancePart,
     SummaryRepairDoc,
+    SummaryRepairDocPart,
 )
 from dbapp.services import sync
 from dbapp.services.open_jobs import build_open_jobs
 from dbapp.services.parts import build_parts, doc_job_list
+from dbapp.services.repair_doc_parts import save_parts, with_parts
 
 FILTER = {"car_dep_id": 1, "branch_company_id__in": ["01"]}
 
@@ -171,11 +174,12 @@ def test_sync_keeps_issued_parts_when_express_unreachable(db, monkeypatch, setti
 
 
 def add_doc(docnum, day, car, parts, ma_ref=None, name=""):
-    SummaryRepairDoc.objects.create(
+    d = SummaryRepairDoc.objects.create(
         docnum=docnum, docdat=date(2026, 10, day), summary_date=date(2026, 10, 1), year=2026,
         month=10, ma_ref=ma_ref, repair_name=name, amount=sum(p["amount"] for p in parts),
-        parts=parts, branch_company_id="01", car=car, car_dep_id=1,
+        branch_company_id="01", car=car, car_dep_id=1,
     )  # fmt: skip
+    save_parts([(d.id, parts)])
 
 
 def line(stkcod, amount, name="", qty=1, stktyp="อะไหล่"):
@@ -216,3 +220,32 @@ def test_cars_without_tickets_use_issue_doc_parts(setup):
         ("OU3", True, 300, 1),
         ("OU1, OU2", False, 3050, 3),  # ค่าแรง (งานบริการ) ไม่นับเป็นอะไหล่
     ]
+
+
+def test_sync_repair_docs_stores_part_lines_and_shares_stock_items(setup, monkeypatch):
+    add_doc("OLD", 2, None, [line("OLD", 10, name="เก่า")])  # อยู่ในช่วง sync -> ถูกแทนที่
+    item = {
+        "docdat": "2026-10-05", "remark": "", "requester": "", "repair_type": "", "ma_ref": "",
+        "car_id": 1, "car_dep": 1, "branch_company": "01",
+    }  # fmt: skip
+    data = [
+        {**item, "docnum": "N1", "amount": 300,
+         "parts": [line("TIRE", 200, name="ยาง", qty=2), line("BELT", 100, name="สายพาน")]},
+        {**item, "docnum": "N2", "amount": 200, "parts": [line("TIRE", 200, name="ยาง")]},
+        {**item, "docnum": "N3", "amount": 0},  # webstock รุ่นเก่าไม่มี parts
+    ]  # fmt: skip
+    monkeypatch.setattr(sync, "get_base_url", lambda: "http://webstock")
+    monkeypatch.setattr(sync, "get_api_data", lambda url, base_url=None: data)
+
+    assert sync.sync_repair_docs(date(2026, 10, 1), date(2026, 10, 31))
+
+    docs = with_parts(SummaryRepairDoc.objects.order_by("docnum").values("id", "docnum"))
+    assert [(d["docnum"], [(p["stkcod"], p["qty"], p["amount"]) for p in d["parts"]])
+            for d in docs] == [
+        ("N1", [("TIRE", 2.0, 200.0), ("BELT", 1.0, 100.0)]),
+        ("N2", [("TIRE", 1.0, 200.0)]),
+        ("N3", []),
+    ]  # fmt: skip
+    assert docs[0]["parts"][0]["name"] == "ยาง"
+    assert SummaryRepairDocPart.objects.count() == 3  # บรรทัดของใบ OLD ถูกลบไปด้วย
+    assert sorted(StockItem.objects.values_list("stkcod", flat=True)) == ["BELT", "OLD", "TIRE"]
