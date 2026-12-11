@@ -5,11 +5,13 @@
 """
 
 import logging
+from collections import defaultdict
 from datetime import date
 
 from dateutil.relativedelta import relativedelta
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Max
 from django.utils.dateparse import parse_datetime
 
 from dbapp.models import (
@@ -37,6 +39,7 @@ from dbapp.models import (
 
 from .external_api import get_api_data, get_base_url
 from .maintenance_stage import job_stage
+from .repair_doc_parts import save_parts
 
 logger = logging.getLogger(__name__)
 
@@ -315,7 +318,6 @@ def sync_repair_docs(start_date, end_date):
                 repair_name=(item.get("repair_name") or "")[:255],
                 ma_ref=(item["ma_ref"] or "")[:30] or None,
                 amount=item["amount"] or 0,
-                parts=item.get("parts") or [],  # webstock รุ่นก่อนเพิ่มรายการอะไหล่ไม่มีค่านี้
                 car_id=item["car_id"] if item["car_id"] in car_ids else None,
                 car_dep_id=item["car_dep"] if item["car_dep"] in car_dep_ids else None,
                 branch_company_id=(
@@ -324,8 +326,24 @@ def sync_repair_docs(start_date, end_date):
             )
         )
 
-    _delete_range(SummaryRepairDoc, start_date, end_date)
+    _delete_range(SummaryRepairDoc, start_date, end_date)  # ลบบรรทัดอะไหล่ด้วย (CASCADE)
+    last_id = SummaryRepairDoc.objects.aggregate(m=Max("id"))["m"] or 0
     SummaryRepairDoc.objects.bulk_create(objs, batch_size=1000)
+
+    # MySQL bulk_create ไม่คืน id: อ่านใบที่เพิ่งสร้างกลับตามลำดับ แล้วจับคู่ด้วย (บริษัท, เลขที่ใบ)
+    # webstock รุ่นก่อนเพิ่มรายการอะไหล่ไม่มี "parts"
+    pending = defaultdict(list)
+    for obj, item in zip(objs, data):
+        pending[(obj.branch_company_id, obj.docnum)].append(item.get("parts") or [])
+    pairs = []
+    created = SummaryRepairDoc.objects.filter(id__gt=last_id).values_list(
+        "id", "branch_company_id", "docnum"
+    )
+    for doc_id, company_id, docnum in created.order_by("id"):
+        queue = pending.get((company_id, docnum))
+        if queue:
+            pairs.append((doc_id, queue.pop(0)))
+    save_parts(pairs)
     return True
 
 

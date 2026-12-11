@@ -242,7 +242,8 @@ class SummaryCarDep(models.Model):
 
 class SummaryRepair(models.Model):
     # ใช้แทน year + month สำหรับ query/filter
-    summary_date = models.DateField(db_index=True, null=True, blank=True)
+    # index อยู่ใน Meta (repair_summary_date_idx) ไม่ใส่ db_index ซ้ำ
+    summary_date = models.DateField(null=True, blank=True)
 
     year = models.IntegerField()
     month = models.IntegerField()
@@ -513,8 +514,7 @@ class SummaryRepairDoc(models.Model):
     repair_name = models.CharField(max_length=255, blank=True, default="")
     ma_ref = models.CharField(max_length=30, null=True, blank=True)  # note3
     amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)  # ไม่รวมน้ำมัน
-    # รายการอะไหล่ในใบ (ไม่รวมน้ำมัน): [{stkcod, name, stktyp, qty, unit, amount}]
-    parts = models.JSONField(default=list, blank=True)
+    # รายการอะไหล่ในใบ (ไม่รวมน้ำมัน) อยู่ใน SummaryRepairDocPart (related_name="part_lines")
 
     car = models.ForeignKey(BaseCar, on_delete=models.CASCADE, null=True, blank=True)
     branch_company = models.ForeignKey(
@@ -524,10 +524,52 @@ class SummaryRepairDoc(models.Model):
 
     class Meta:
         db_table = "sum_repair_doc"
+        indexes = [
+            # parts.repair_names ค้นตามเลขที่ใบจ่าย
+            models.Index(fields=["docnum"], name="repair_doc_docnum_idx"),
+        ]
 
     def __str__(self):
         return f"{self.docnum}:{self.car}"
 
+
+class StockItem(models.Model):
+    """รหัสสินค้า + ชื่อ (Express) เก็บครั้งเดียว แทนการเก็บชื่อซ้ำในทุกบรรทัดอะไหล่
+
+    คีย์เป็นคู่ (รหัส, ชื่อ) เพราะต้นทางอาจเปลี่ยนชื่อสินค้าภายหลัง ใบเก่ายังต้องเห็นชื่อเดิม
+    """
+
+    stkcod = models.CharField(max_length=40, blank=True, default="")
+    name = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        db_table = "stock_item"
+        constraints = [
+            models.UniqueConstraint(fields=["stkcod", "name"], name="uniq_stock_item_code_name"),
+        ]
+
+    def __str__(self):
+        return f"{self.stkcod} {self.name}"
+
+
+class SummaryRepairDocPart(models.Model):
+    """บรรทัดอะไหล่ของใบจ่ายสินค้าภายใน (เดิมเก็บเป็น JSON ใน SummaryRepairDoc.parts)
+
+    อ่านเป็นรูปแบบเดิม {stkcod, name, stktyp, qty, unit, amount} ผ่าน services.repair_doc_parts
+    """
+
+    doc = models.ForeignKey(SummaryRepairDoc, on_delete=models.CASCADE, related_name="part_lines")
+    item = models.ForeignKey(StockItem, on_delete=models.PROTECT)
+    stktyp = models.CharField(max_length=50, blank=True, default="")
+    qty = models.DecimalField(max_digits=15, decimal_places=3, default=0)
+    unit = models.CharField(max_length=50, blank=True, default="")
+    amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+
+    class Meta:
+        db_table = "sum_repair_doc_part"
+
+    def __str__(self):
+        return f"{self.doc_id}:{self.item_id}"
 
 
 # PRODUCTION (webweight)
