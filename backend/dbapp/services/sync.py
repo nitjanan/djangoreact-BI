@@ -18,8 +18,10 @@ from dbapp.models import (
     BaseCarDepartment,
     BaseCarType,
     BaseRepairType,
+    IssueLine,
     SummaryCarDep,
     SummaryCarJob,
+    SummaryIssue,
     SummaryMaintenance,
     SummaryMaintenancePart,
     SummaryMarketOilPrice,
@@ -440,6 +442,112 @@ def _month_date(value):
 
 
 @transaction.atomic
+def sync_issue(start_date, end_date):
+    """ยอดเบิกพัสดุแยกหมวด ต่อเดือน/บริษัท/รถ สำหรับหน้า Machine Maintenance
+
+    webstock รุ่นที่ยังไม่มี API นี้ -> ข้าม (เก็บข้อมูลเดิม) แถวของบริษัทที่ dashboard ไม่รู้จักถูกทิ้ง
+    """
+    url = f"{get_base_url()}/all/exp/issue/summary/api/between/{start_date}/{end_date}/"
+    data = get_api_data(url)
+    if not data:
+        return False
+
+    car_ids = set(BaseCar.objects.values_list("id", flat=True))
+    car_dep_ids = set(BaseCarDepartment.objects.values_list("id", flat=True))
+    company_ids = set(BaseBranchCompany.objects.values_list("id", flat=True))
+    kinds = {k for k, _ in SummaryIssue._meta.get_field("kind").choices}
+
+    def remark(item):
+        # รถที่ dashboard ยังไม่มี (base ยังไม่อัปเดต): เก็บรหัสไว้ใน remark ยอดของแห่งจะได้ไม่หาย
+        if item["car_id"] is not None and item["car_id"] not in car_ids:
+            return f"รถ #{item['car_id']}"
+        return (item["remark"] or "")[:255]
+
+    objs = [
+        SummaryIssue(
+            summary_date=date.fromisoformat(item["month"]).replace(day=1),
+            branch_company_id=item["branch_company"],
+            car_id=item["car_id"] if item["car_id"] in car_ids else None,
+            car_dep_id=item["car_dep"] if item["car_dep"] in car_dep_ids else None,
+            remark=remark(item),
+            kind=item["kind"],
+            amount=item["amount"] or 0,
+            litres=item["litres"] or 0,
+            lines=item["lines"] or 0,
+        )
+        for item in data
+        if item["branch_company"] in company_ids and item["kind"] in kinds
+    ]
+
+    _delete_range(SummaryIssue, start_date.replace(day=1), end_date)
+    SummaryIssue.objects.bulk_create(objs, batch_size=1000)
+    return True
+
+
+def item_group(stkcod):
+    """กลุ่มสินค้า = 2 ตัวอักษรแรกของรหัสรูปแบบ XX-... (TR-I0-507 -> TR) อื่น ๆ = ว่าง"""
+    code = (stkcod or "").strip().upper()
+    prefix = code[:2]
+    return prefix if code[2:3] == "-" and prefix.isascii() and prefix.isalpha() else ""
+
+
+@transaction.atomic
+def _replace_issue_lines(month_start, month_end, data, refs):
+    car_ids, car_dep_ids, company_ids, kinds = refs
+    objs = [
+        IssueLine(
+            date=date.fromisoformat(item["date"]),
+            branch_company_id=item["branch_company"],
+            car_id=item["car_id"] if item["car_id"] in car_ids else None,
+            car_dep_id=item["car_dep"] if item["car_dep"] in car_dep_ids else None,
+            remark=(
+                f"รถ #{item['car_id']}"
+                if item["car_id"] is not None and item["car_id"] not in car_ids
+                else (item["remark"] or "")[:255]
+            ),
+            kind=item["kind"],
+            docnum=(item["docnum"] or "")[:30],
+            stkcod=(item["stkcod"] or "")[:40],
+            stkdes=(item["stkdes"] or "")[:255],
+            note=(item.get("note") or "")[:255],
+            item_group=item_group(item["stkcod"]),
+            unit=(item["unit"] or "")[:30],
+            qty=item["qty"] or 0,
+            amount=item["amount"] or 0,
+        )
+        for item in data
+        if item["branch_company"] in company_ids and item["kind"] in kinds
+    ]
+    IssueLine.objects.filter(date__range=(month_start, month_end)).delete()
+    IssueLine.objects.bulk_create(objs, batch_size=1000)
+    return len(objs)
+
+
+def sync_issue_lines(start_date, end_date):
+    """บรรทัดใบเบิกทีละเดือน (API ฝั่ง webstock รับช่วงไม่เกิน 93 วัน)
+
+    เดือนที่ได้ข้อมูลว่าง (error หรือ webstock รุ่นเก่า) ไม่ลบของเดิม คืน True ถ้าได้อย่างน้อย 1 เดือน
+    """
+    refs = (
+        set(BaseCar.objects.values_list("id", flat=True)),
+        set(BaseCarDepartment.objects.values_list("id", flat=True)),
+        set(BaseBranchCompany.objects.values_list("id", flat=True)),
+        {k for k, _ in IssueLine._meta.get_field("kind").choices},
+    )
+    month = start_date.replace(day=1)
+    synced = False
+    while month <= end_date:
+        month_end = min(month + relativedelta(months=1, days=-1), end_date)
+        url = f"{get_base_url()}/all/exp/issue/lines/api/between/{month}/{month_end}/"
+        data = get_api_data(url)
+        if data:
+            _replace_issue_lines(month, month_end, data, refs)
+            synced = True
+        month += relativedelta(months=1)
+    return synced
+
+
+@transaction.atomic
 def sync_po_spend(start_date, end_date):
     """ยอด PO สรุป (Mine PO Spend Dashboard) webstock สรุปมาแล้ว: ประเภทค่าใช้จ่าย จำนวน PO
     ช่วงมูลค่า และราคาน้ำมันตลาด (webstock รุ่นเก่าไม่มี API นี้ -> ข้าม)"""
@@ -534,6 +642,8 @@ def sync_summary(start_date, end_date):
         "repair_docs": _safe_step("repair_docs", sync_repair_docs, start_date, end_date),
         "unmatched": _safe_step("unmatched", sync_unmatched, start_date, end_date),
         "po_spend": _safe_step("po_spend", sync_po_spend, start_date, end_date),
+        "issue": _safe_step("issue", sync_issue, start_date, end_date),
+        "issue_lines": _safe_step("issue_lines", sync_issue_lines, start_date, end_date),
     }
 
 
