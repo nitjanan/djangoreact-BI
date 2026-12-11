@@ -29,6 +29,7 @@ from dbapp.services.machine_maintenance_detail import (
     build_mm_machines,
     build_registry,
     build_registry_lines,
+    group_name,
 )
 
 TODAY = date(2026, 3, 15)
@@ -334,6 +335,11 @@ def test_registry_monthly_rows_and_lines(setup):
     assert [(r["name"], r["code"], r["amount"]) for r in lines] == [
         ("Jaw#1", "SM1", 100.0),
         ("โรงซ่อม", "", 7.0),
+    ]
+    # กลุ่มพัสดุจากรหัสสินค้า (ใช้ในไฟล์ Excel รายการใบเบิก)
+    assert [(r["group"], r["group_name"]) for r in lines] == [
+        ("TR", group_name("TR")),
+        ("SV", group_name("SV")),
     ]
     assert [r["amount"] for r in build_registry_lines(user, "01", "2026-01", 0)["lines"]] == [7.0]
     assert [r["amount"] for r in build_registry_lines(user, "01", "2026-01", 5)["lines"]] == [100.0]

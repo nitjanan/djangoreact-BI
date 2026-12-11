@@ -50,6 +50,7 @@ import {
   type CardId,
   type DetailView,
 } from "./details";
+import { ExecExport } from "./ExecExport";
 import { MachineGroupCompare, MaterialGroups } from "./sections";
 
 export default function MachineMaintenancePage() {
@@ -78,10 +79,12 @@ export default function MachineMaintenancePage() {
   const [stack, setStack] = useState<DetailView[]>([]);
   const open = (v: DetailView) => setStack([v]);
   const period = {
+    company: params.company,
     year: params.year ?? null,
     monthFrom: params.monthFrom ?? null,
     monthTo: params.monthTo ?? null,
     carType,
+    carDep,
   };
 
   if (!params.company) {
@@ -137,6 +140,21 @@ export default function MachineMaintenancePage() {
                   onKind={setKind}
                 />
                 <PeriodPicker data={data} onChange={params.selectPeriod} />
+                <ExecExport
+                  company={params.company}
+                  data={data}
+                  period={period}
+                  carDep={carDep}
+                  filterText={[
+                    periodSummary(data),
+                    carDep
+                      ? `กลุ่มเครื่องจักร ${data.car_deps.find((d) => d.id === carDep)?.name ?? carDep}`
+                      : "ทุกกลุ่มเครื่องจักร",
+                    carType
+                      ? `ประเภท ${data.car_types.find((t) => t.id === carType)?.name ?? carType}`
+                      : "ทุกประเภทยานพาหนะ",
+                  ].join(" · ")}
+                />
               </div>
             )}
           </div>

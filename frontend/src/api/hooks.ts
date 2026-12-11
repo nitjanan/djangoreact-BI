@@ -473,6 +473,9 @@ export type MmRegistryLine = {
   name: string
   remark: string
   kind: IssueKindCode
+  /** กลุ่มพัสดุ (รหัส 2 ตัว) และชื่อกลุ่ม */
+  group: string
+  group_name: string
   stkcod: string
   stkdes: string
   qty: number

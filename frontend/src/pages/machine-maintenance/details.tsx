@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  FileSpreadsheet,
   Search,
 } from "lucide-react";
 import { Link } from "react-router";
@@ -50,12 +51,12 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { carHistoryPath } from "@/lib/car-path";
-import { downloadExcel, type ExportTable } from "@/lib/export-excel";
 import { num } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ChartCard } from "@/pages/dashboard/ChartCard";
 import { baseOptions } from "@/pages/dashboard/chart-theme";
 
+import { exportCard, exportLines, exportMachineReport, exportMaterial, exportRegistry, monthFull } from "./exports";
 import {
   BUSINESS_COLOR,
   COST_CENTRE,
@@ -87,11 +88,15 @@ export type DetailView =
   | { type: "registry"; company: string };
 
 export type Period = {
+  /** บริษัทที่เลือกบนหน้า (ALL = ทุกบริษัท) */
+  company: string | null;
   year: number | null;
   monthFrom: number | null;
   monthTo: number | null;
   /** ประเภทยานพาหนะที่กรองบนหน้า (null = ทุกประเภท) */
   carType: number | null;
+  /** กลุ่มเครื่องจักรที่กรองบนหน้า (null = ทุกกลุ่ม) */
+  carDep: number | null;
 };
 
 type Nav = {
@@ -177,24 +182,29 @@ function MiniBar({
   );
 }
 
+/** ปุ่มส่งออก Excel (รูปแบบตามต้นแบบ ดู ./exports) */
 function ExportButton({
-  title,
-  filters,
-  rows,
+  onExport,
   label = "ส่งออก Excel",
+  disabled,
 }: {
-  title: string;
-  filters: [string, string][];
-  rows: () => ExportTable;
+  onExport: () => Promise<void>;
   label?: string;
+  disabled?: boolean;
 }) {
+  const [busy, setBusy] = useState(false);
   return (
     <Button
       variant="outline"
       size="sm"
-      onClick={() => void downloadExcel({ title, filters, rows: rows() })}
+      disabled={disabled || busy}
+      onClick={() => {
+        setBusy(true);
+        void onExport().finally(() => setBusy(false));
+      }}
     >
-      {label}
+      <FileSpreadsheet className="size-4" aria-hidden />
+      {busy ? "กำลังสร้างไฟล์…" : label}
     </Button>
   );
 }
@@ -280,6 +290,7 @@ export function DetailSheet({
                 view={view}
                 data={data}
                 machines={machines}
+                period={period}
                 nav={nav}
               />
             )}
@@ -402,16 +413,29 @@ function RegistryPanel({
     const months = reg.months.filter((m) => month === "all" || m === month);
     const cells = new Map<
       string,
-      { baht: number; fuel: number; litres: number; lines: number }
+      {
+        baht: number;
+        fuel: number;
+        litres: number;
+        lines: number;
+        rows: typeof rows;
+      }
     >();
     for (const r of rows) {
       if (!months.includes(r.month)) continue;
       const k = `${r.month}|${entityOf(r)}`;
-      const c = cells.get(k) ?? { baht: 0, fuel: 0, litres: 0, lines: 0 };
+      const c = cells.get(k) ?? {
+        baht: 0,
+        fuel: 0,
+        litres: 0,
+        lines: 0,
+        rows: [],
+      };
       c.baht += total(r);
       c.fuel += r.amounts.fuel ?? 0;
       c.litres += r.fuel_litres;
       c.lines += r.lines;
+      c.rows.push(r);
       cells.set(k, c);
     }
     const entries = months.flatMap((m) =>
@@ -693,24 +717,37 @@ function RegistryPanel({
             title="สรุปตามเดือน"
             unit="บาท"
             description={`${view.entries.length} แถว · ${scope}`}
-            rows={[
-              [
-                "เดือน",
-                compare ? "สถานประกอบการ" : "กลุ่มเครื่องจักร",
-                "มูลค่าเบิกพัสดุ (บาท)",
-                "น้ำมัน (บาท)",
-                "น้ำมัน (ลิตร)",
-                "รายการใบเบิก",
-              ],
-              ...view.entries.map((e) => [
-                monthYear(e.month),
-                e.entity.name,
-                e.baht,
-                e.fuel,
-                e.litres,
-                e.lines,
-              ]),
-            ]}
+            actions={
+              <ExportButton
+                disabled={view.entries.length === 0}
+                onExport={() => {
+                  const latest = reg?.rows
+                    .filter((r) => compare || r.site_id === site)
+                    .reduce((m, r) => (r.month > m ? r.month : m), "");
+                  return exportRegistry({
+                    mode: compare ? "เทียบสถานประกอบการ" : "ดูรายสถานประกอบการ",
+                    siteText: compare ? "ทุกแห่ง" : siteName(site),
+                    groupText:
+                      group === "all"
+                        ? "ทุกกลุ่มเครื่องจักร"
+                        : depName(groupFilter || null),
+                    monthText:
+                      month === "all"
+                        ? view.months.length
+                          ? `${monthFull(view.months[0])} – ${monthFull(view.months.at(-1)!)}`
+                          : "—"
+                        : monthFull(month),
+                    latestText: latest ? monthFull(latest) : "—",
+                    entityHead: compare ? "สถานประกอบการ" : "กลุ่มเครื่องจักร",
+                    entries: view.entries.map((e) => ({
+                      month: e.month,
+                      name: e.entity.name,
+                      rows: e.rows,
+                    })),
+                  });
+                }}
+              />
+            }
           >
             <div className="max-h-[32rem] overflow-auto px-1 pb-2">
               <table className="w-full min-w-[820px] border-collapse text-sm">
@@ -844,33 +881,14 @@ function RegistryPanel({
                 </h3>
                 {lines.length > 0 && (
                   <ExportButton
-                    title={`ใบเบิก ${lineKey.label}`}
-                    filters={[["ขอบเขต", lineKey.label]]}
                     label={`ส่งออก Excel (${lines.length} รายการ)`}
-                    rows={() => [
-                      [
-                        "วันที่",
-                        "เลขใบเบิก",
-                        "เครื่อง / ศูนย์ต้นทุน",
-                        "รหัสเครื่อง",
-                        "รหัสสินค้า",
-                        "รายละเอียด",
-                        "จำนวน",
-                        "หน่วย",
-                        "มูลค่า (บาท)",
-                      ],
-                      ...lines.map((l) => [
-                        thaiDate(l.date),
-                        l.docnum,
-                        l.name,
-                        l.code,
-                        l.stkcod,
-                        l.stkdes,
-                        l.qty,
-                        l.unit,
-                        l.amount,
-                      ]),
-                    ]}
+                    onExport={() =>
+                      exportLines(
+                        lines.map((l) => ({ ...l, site: siteName(lineKey.site) })),
+                        lineKey.label,
+                        `ทะเบียนข้อมูล · ${siteName(lineKey.site)}`,
+                      )
+                    }
                   />
                 )}
               </div>
@@ -1199,15 +1217,25 @@ function CardDrill({
   view,
   data,
   machines,
+  period,
   nav,
 }: {
   view: Extract<DetailView, { type: "card" }>;
   data: MachineMaintenance;
   machines: MmMachines | undefined;
+  period: Period;
   nav: Nav;
 }) {
   const card = CARDS[view.card];
   const fuel = view.card === "fuel";
+  // ยอดรายเดือนของการ์ด (ใช้ในไฟล์ Excel ตาราง "ตามเดือน")
+  const reg = useMmRegistry(
+    period.company,
+    period.year,
+    period.monthFrom,
+    period.monthTo,
+    period.carType,
+  ).data;
   if (!machines) return <Skeleton className="h-96 w-full" />;
 
   const value = (m: MmMachineRow) => sumKinds(m, card.kinds);
@@ -1373,20 +1401,61 @@ function CardDrill({
       </PanelHeader>
       <div className="flex justify-end">
         <ExportButton
-          title={card.title}
-          filters={[["ขอบเขต", crumbs.join(" > ")]]}
-          rows={() => [
-            [heading, ...cols.map((c) => c[0])],
-            ...rows.map((r) => [
-              r.sub ? `${r.text} (${r.sub})` : r.text,
-              ...(fuel
-                ? [r.litres, r.amount, r.litres ? r.amount / r.litres : null]
-                : [
-                    r.amount,
-                    total.amount ? (r.amount / total.amount) * 100 : null,
-                  ]),
-            ]),
-          ]}
+          onExport={async () => {
+            // ขอบเขตตามชั้นที่เปิดอยู่: ทุกแห่ง / แห่ง / กลุ่มเครื่องจักรในแห่ง
+            const inScope = machines.machines.filter(
+              (m) =>
+                data.sites.some((s) => s.id === m.site_id) &&
+                (!site || m.site_id === site.id) &&
+                (!view.dep || depKey(m) === view.dep),
+            );
+            const bySite = data.sites
+              .filter((s) => !site || s.id === site.id)
+              .map((s) => ({
+                label: s.name,
+                ...agg(inScope.filter((m) => m.site_id === s.id)),
+              }));
+            const deps = new Map<string, MmMachineRow[]>();
+            for (const m of inScope)
+              deps.set(depKey(m), [...(deps.get(depKey(m)) ?? []), m]);
+            const byDep = [...deps.entries()]
+              .map(([k, ms]) => ({ label: depName(machines, k), ...agg(ms) }))
+              .sort((a, b) =>
+                fuel ? b.litres - a.litres : b.amount - a.amount,
+              );
+            const depId = view.dep && /^\d+$/.test(view.dep) ? Number(view.dep) : null;
+            const regRows = (reg?.rows ?? []).filter(
+              (r) =>
+                data.sites.some((s) => s.id === r.site_id) &&
+                (!site || r.site_id === site.id) &&
+                (period.carDep === null || r.car_dep_id === period.carDep) &&
+                (!view.dep ||
+                  (depId === null ? r.car_dep_id === null : r.car_dep_id === depId)),
+            );
+            const byMonth = (reg?.months ?? []).map((m) => {
+              const rs = regRows.filter((r) => r.month === m);
+              return {
+                label: monthFull(m),
+                amount: rs.reduce(
+                  (t, r) =>
+                    t + card.kinds.reduce((u, k) => u + (r.amounts[k] ?? 0), 0),
+                  0,
+                ),
+                litres: fuel ? rs.reduce((t, r) => t + r.fuel_litres, 0) : 0,
+              };
+            });
+            await exportCard({
+              title: card.title,
+              scope: crumbs.join(" > "),
+              fuel,
+              latest: data.latest_month ? monthFull(data.latest_month) : "—",
+              tables: [
+                { title: "ตามสถานประกอบการ", rows: bySite },
+                { title: "ตามกลุ่มเครื่องจักร", rows: byDep },
+                { title: "ตามเดือน", rows: byMonth },
+              ],
+            });
+          }}
         />
       </div>
       <div className="overflow-x-auto">
@@ -1760,24 +1829,8 @@ function MachineReportPanel({
         </div>
         <div className="ml-auto">
           <ExportButton
-            title={`รายงานเครื่องจักร ${title}`}
-            filters={[
-              ["แห่ง", data.site.name],
-              ["ช่วง", `${monthYear(data.months[0])} – ${monthYear(end)}`],
-              ["หน่วย", measure === "amount" ? "บาท" : "จำนวนเบิก"],
-            ]}
-            rows={() => [
-              ["กลุ่มพัสดุ / รายการสินค้า", ...data.months.map(monthYear), "ยอดสะสม"],
-              ...lines
-                .flatMap((r) => [r, ...(r.items ?? [])])
-                .map((r) => [
-                  r.id.includes("|") ? `   ${r.label}` : r.label,
-                  ...data.months.map((m) =>
-                    before(m) ? null : measureOf(byMonth(r.lines, m)),
-                  ),
-                  measureOf(r.lines),
-                ]),
-            ]}
+            label="ส่งออก Excel (MACHINE_REPORT)"
+            onExport={() => exportMachineReport(data)}
           />
         </div>
       </div>
@@ -1933,31 +1986,20 @@ function MachineReportPanel({
             </h3>
             {entries.length > 0 && (
               <ExportButton
-                title={`ใบเบิก ${title} ${monthYear(cell.month)}`}
-                filters={[["รายการ", selected.label]]}
                 label={`ส่งออก Excel (${entries.length} รายการ)`}
-                rows={() => [
-                  [
-                    "วันที่",
-                    "ใบเบิก",
-                    "รหัสสินค้า",
-                    "ชื่อสินค้า",
-                    "หมายเหตุ",
-                    "จำนวน",
-                    "หน่วย",
-                    "มูลค่า (บาท)",
-                  ],
-                  ...entries.map((l) => [
-                    thaiDate(l.date),
-                    l.docnum,
-                    l.stkcod,
-                    l.stkdes,
-                    l.note,
-                    l.qty,
-                    l.unit,
-                    l.amount,
-                  ]),
-                ]}
+                onExport={() =>
+                  exportLines(
+                    entries.map((l) => ({
+                      ...l,
+                      site: data.site.name,
+                      code: data.car?.code ?? "",
+                      name: data.car?.name ?? data.remark,
+                      stkdes: l.note ? `${l.stkdes} (${l.note})` : l.stkdes,
+                    })),
+                    `${title} · ${monthFull(cell.month)} · ${selected.label}`,
+                    `รายงานเครื่องจักร · ${data.site.name}`,
+                  )
+                }
               />
             )}
           </div>
@@ -2384,34 +2426,8 @@ function MaterialPanel({ group, period }: { group: string; period: Period }) {
               </select>
             </label>
             <ExportButton
-              title={`กลุ่มสินค้า ${g.code || ""} ${g.name}`}
-              filters={[["ช่วง", range]]}
-              rows={() => [
-                [
-                  "รหัสสินค้า",
-                  "รายละเอียด",
-                  "แห่งที่ใช้",
-                  "จำนวน",
-                  "หน่วยหลัก",
-                  "มูลค่า (บาท)",
-                  "ราคาเฉลี่ย",
-                  "ราคาต่ำสุด",
-                  "ราคาสูงสุด",
-                  "ประหยัดได้ (บาท)",
-                ],
-                ...items.map((i) => [
-                  i.stkcod,
-                  i.stkdes,
-                  i.sites.join(", "),
-                  i.qty,
-                  i.unit,
-                  i.amount,
-                  i.avg_price,
-                  i.min_price,
-                  i.max_price,
-                  i.saving,
-                ]),
-              ]}
+              label={`ส่งออก Excel (${items.length} รายการ)`}
+              onExport={() => exportMaterial({ data, items, range })}
             />
           </div>
         </div>

@@ -551,7 +551,7 @@ def build_registry_lines(user, site_id, month, car_dep=None, car_type=None):
     rows = list(
         lines.values(
             "date", "docnum", "car_id", "car__code", "car__name", "remark", "kind",
-            "stkcod", "stkdes", "qty", "unit", "amount",
+            "item_group", "stkcod", "stkdes", "qty", "unit", "amount",
         )
     )  # fmt: skip
     return {
@@ -566,6 +566,8 @@ def build_registry_lines(user, site_id, month, car_dep=None, car_type=None):
                 "name": row["car__name"] if row["car_id"] else row["remark"],
                 "remark": "" if row["car_id"] else row["remark"],
                 "kind": row["kind"],
+                "group": row["item_group"],
+                "group_name": group_name(row["item_group"]),
                 "stkcod": row["stkcod"],
                 "stkdes": row["stkdes"],
                 "qty": _r(row["qty"], 3),
