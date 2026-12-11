@@ -322,9 +322,9 @@ export function DetailSheet({
 
 // สีชุดของทะเบียนข้อมูล (แห่ง/กลุ่มเครื่องจักร) แยกกันได้ชัดบนพื้นขาว
 const REGISTRY_COLORS = [
-  "#0a6b70", "#E8892B", "#2F6BA8", "#C0504D", "#8E6FB8", "#4FA38A",
-  "#B07D3A", "#1B365D", "#D4A017", "#6B8E23", "#A0522D", "#5F9EA0",
-  "#9C27B0", "#607D8B", "#E57373", "#3F51B5",
+  "#2a78d6", "#199e70", "#d95926", "#7c6fe0", "#c98500", "#d661a6",
+  "#0e8a8f", "#ff7a59", "#0b4f5a", "#a5a8f5", "#8fd3d1", "#f2a48f",
+  "#6b7371", "#e0b400", "#4fb3e8", "#b8c4c8",
 ]; // prettier-ignore
 
 type RegistryLineKey = {
@@ -1190,6 +1190,8 @@ type Row = {
   amount: number;
   litres: number;
   business?: boolean;
+  /** สีแถบ/ป้าย % (แถวแห่งใช้สีกลุ่มธุรกิจ ชั้นในใช้สีหมวด) */
+  color?: string;
   onClick?: () => void;
 };
 
@@ -1229,23 +1231,26 @@ function CardDrill({
       const ms = machines.machines.filter((m) =>
         sites.some((s) => s.id === m.site_id),
       );
-      rows.push({
-        key: `b-${b.code}`,
-        label: `กลุ่ม${b.name}`,
-        text: `กลุ่ม${b.name}`,
-        business: true,
-        ...agg(ms),
-      });
       const siteRows = sites
         .map((s) => ({
           key: s.id,
           label: s.name,
           text: s.name,
           ...agg(machines.machines.filter((m) => m.site_id === s.id)),
+          color: BUSINESS_COLOR[b.code],
           onClick: () => nav.replace({ ...view, site: s.id, dep: undefined }),
         }))
         .filter((r) => r.amount > 0)
         .sort((a, b) => (fuel ? b.litres - a.litres : b.amount - a.amount));
+      rows.push({
+        key: `b-${b.code}`,
+        label: `กลุ่ม${b.name}`,
+        text: `กลุ่ม${b.name}`,
+        sub: `${siteRows.length} แห่ง`,
+        business: true,
+        color: BUSINESS_COLOR[b.code],
+        ...agg(ms),
+      });
       rows.push(...siteRows);
     }
   } else if (!view.dep) {
@@ -1291,9 +1296,30 @@ function CardDrill({
     1,
     ...rows.filter((r) => !r.business).map((r) => (fuel ? r.litres : r.amount)),
   );
+  const groupMax = Math.max(
+    1,
+    ...rows.filter((r) => r.business).map((r) => (fuel ? r.litres : r.amount)),
+  );
+  const hasGroups = rows.some((r) => r.business);
+  const bar = (r: Row, color: string, of: number) => (
+    <span
+      className="block h-1.5 overflow-hidden rounded-full bg-muted"
+      aria-hidden
+    >
+      <span
+        className="block h-full rounded-full"
+        style={{
+          width: `${Math.max(1, ((fuel ? r.litres : r.amount) / of) * 100)}%`,
+          background: color,
+        }}
+      />
+    </span>
+  );
+  // pill = % ของยอด แสดงเป็นป้ายสีตามกลุ่ม
   const cols: [
     string,
     (r: { amount: number; litres: number }) => string | number,
+    "pill"?,
   ][] = fuel
     ? [
         ["ลิตร", (r) => num(r.litres, 2)],
@@ -1306,6 +1332,7 @@ function CardDrill({
           "% ของยอด",
           (r) =>
             total.amount ? `${num((r.amount / total.amount) * 100, 2)}%` : "—",
+          "pill",
         ],
       ];
   const crumbs = [
@@ -1364,10 +1391,10 @@ function CardDrill({
       </div>
       <div className="overflow-x-auto">
         <table className="w-full border-collapse text-sm">
-          <thead className="border-b text-muted-foreground">
+          <thead className="text-xs text-muted-foreground">
             <tr>
               <th className="px-3 py-2 text-left font-medium">{heading}</th>
-              <th className="w-1/5" />
+              <th className="w-1/4" />
               {cols.map(([name]) => (
                 <th key={name} className={th}>
                   {name}
@@ -1376,14 +1403,30 @@ function CardDrill({
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) =>
-              r.business ? (
-                <tr key={r.key} className="bg-muted/50 text-xs font-semibold">
-                  <td className="px-3 py-1.5" colSpan={2}>
+            {rows.map((r) => {
+              const color = r.color ?? card.color;
+              return r.business ? (
+                <tr
+                  key={r.key}
+                  className="border-t-8 border-t-background font-semibold"
+                  style={{
+                    background: `color-mix(in srgb, ${color} 12%, transparent)`,
+                  }}
+                >
+                  <td
+                    className="px-3 py-2"
+                    style={{ boxShadow: `inset 4px 0 0 ${color}` }}
+                  >
                     {r.label}
+                    {r.sub && (
+                      <span className="ml-2 text-xs font-normal text-muted-foreground">
+                        {r.sub}
+                      </span>
+                    )}
                   </td>
+                  <td className="px-3">{bar(r, color, groupMax)}</td>
                   {cols.map(([name, f]) => (
-                    <td key={name} className={cn(td, "py-1.5")}>
+                    <td key={name} className={td}>
                       {f(r)}
                     </td>
                   ))}
@@ -1391,10 +1434,10 @@ function CardDrill({
               ) : (
                 <tr
                   key={r.key}
-                  className="cursor-pointer border-t hover:bg-muted/40"
+                  className="cursor-pointer border-b last:border-b-0 hover:bg-muted/40"
                   onClick={r.onClick}
                 >
-                  <td className="px-3 py-2">
+                  <td className={cn("py-2 pr-3", hasGroups ? "pl-7" : "pl-3")}>
                     <span className="font-medium text-primary">{r.label}</span>
                     {r.sub && (
                       <span className="ml-2 text-xs text-muted-foreground">
@@ -1402,21 +1445,27 @@ function CardDrill({
                       </span>
                     )}
                   </td>
-                  <td className="px-3">
-                    <MiniBar
-                      value={fuel ? r.litres : r.amount}
-                      max={max}
-                      color={card.color}
-                    />
-                  </td>
-                  {cols.map(([name, f]) => (
+                  <td className="px-3">{bar(r, color, max)}</td>
+                  {cols.map(([name, f, kind]) => (
                     <td key={name} className={td}>
-                      {f(r)}
+                      {kind === "pill" ? (
+                        <span
+                          className="rounded-md px-2 py-0.5 text-xs font-medium"
+                          style={{
+                            color,
+                            background: `color-mix(in srgb, ${color} 13%, transparent)`,
+                          }}
+                        >
+                          {f(r)}
+                        </span>
+                      ) : (
+                        f(r)
+                      )}
                     </td>
                   ))}
                 </tr>
-              ),
-            )}
+              );
+            })}
             {rows.length === 0 && (
               <tr>
                 <td
@@ -1428,13 +1477,13 @@ function CardDrill({
               </tr>
             )}
           </tbody>
-          <tfoot className="border-t font-semibold">
+          <tfoot className="border-t-2 font-semibold">
             <tr>
-              <td className="px-3 py-2" colSpan={2}>
+              <td className="px-3 py-2.5" colSpan={2}>
                 รวม
               </td>
               {cols.map(([name, f]) => (
-                <td key={name} className={td}>
+                <td key={name} className={cn(td, "py-2.5")}>
                   {f(total)}
                 </td>
               ))}
@@ -1759,7 +1808,7 @@ function MachineReportPanel({
                 className="block h-full rounded"
                 style={{
                   width: `${(Math.abs(chart[i]) / chartMax) * 100}%`,
-                  background: chart[i] < 0 ? "#bc535b" : "#147c6c",
+                  background: chart[i] < 0 ? "#d95926" : "#199e70",
                 }}
               />
             </div>

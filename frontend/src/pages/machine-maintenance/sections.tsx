@@ -190,10 +190,17 @@ export function MachineGroupCompare({
                 .sort((x, y) => per(y) - per(x));
               return (
                 <tbody key={b.code} className="border-b">
-                  <tr className="bg-muted/50">
+                  <tr
+                    style={{
+                      background: `color-mix(in srgb, ${BUSINESS_COLOR[b.code]} 12%, transparent)`,
+                    }}
+                  >
                     <th
                       colSpan={2 + head.length}
                       className="px-3 py-1.5 text-left text-xs font-semibold"
+                      style={{
+                        boxShadow: `inset 4px 0 0 ${BUSINESS_COLOR[b.code]}`,
+                      }}
                     >
                       <span
                         className="mr-2 inline-block size-2.5 rounded-full align-middle"

@@ -7,19 +7,19 @@ export const ALL_KINDS = "all";
 
 /** สีประจำหมวดค่าใช้จ่ายและกลุ่มธุรกิจ (ตามต้นแบบ Machine Maintenance) */
 export const KIND_COLOR: Record<IssueKindCode, string> = {
-  parts: "#2F6BA8",
-  fuel: "#E8892B",
-  service: "#4FA38A",
-  lube: "#8E6FB8",
-  grease: "#B07D3A",
-  explosive: "#C0504D",
+  parts: "#2a78d6",
+  fuel: "#7c6fe0",
+  service: "#d661a6",
+  lube: "#0e8a8f",
+  grease: "#c98500",
+  explosive: "#d95926",
 };
 export const BUSINESS_COLOR: Record<BusinessCode, string> = {
-  gypsum: "#2F6BA8",
-  stone: "#8a6a45",
-  dolomite: "#7b62b0",
-  port: "#19877a",
-  transport: "#b5563c",
+  gypsum: "#2a78d6",
+  stone: "#c98500",
+  dolomite: "#7c6fe0",
+  port: "#199e70",
+  transport: "#d95926",
 };
 export const MAINTENANCE_KINDS: IssueKindCode[] = [
   "parts",

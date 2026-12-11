@@ -379,7 +379,7 @@ function Kpis({
     // แบบงบการเงิน: ยอดรวมบรรทัดบน แยกประเภทด้านล่าง | รายการที่ไม่นับเป็นค่าซ่อมอยู่คอลัมน์ขวา
     <section
       aria-label="สรุปค่าใช้จ่าย"
-      className="grid gap-5 rounded-xl bg-white/[0.06] p-5 ring-1 ring-white/10 lg:grid-cols-[minmax(0,1fr)_17rem]"
+      className="grid gap-5 rounded-xl bg-white/[0.06] p-5 ring-1 ring-white/10 lg:grid-cols-[minmax(0,1fr)_22rem]"
     >
       <div className="grid content-start gap-2">
         <button
@@ -1316,16 +1316,16 @@ const RANK_GROUPS = [
   {
     key: "crusher",
     title: "โรงโม่",
-    color: "#bf812a",
+    color: "#c98500",
     // สีกลุ่มเป็นค่าคงที่ ใส่เป็นคลาสตรง ๆ ให้ Tailwind สร้างได้
-    card: "border-t-4 border-t-[#bf812a]",
+    card: "border-t-4 border-t-[#c98500]",
     perTon: "บาท/ตันผลิตของแห่ง",
   },
   {
     key: "other",
     title: "เครื่องจักรอื่น",
-    color: "#1B365D",
-    card: "border-t-4 border-t-[#1B365D]",
+    color: "#2a78d6",
+    card: "border-t-4 border-t-[#2a78d6]",
     perTon: "บาท/ตันผลิตของแห่ง",
   },
 ] as const;
