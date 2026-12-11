@@ -269,6 +269,7 @@ def test_update_summary_from_api_also_pulls_webweight_last_3_months(client, sett
         return {f"{start}..{end}": 10}
 
     monkeypatch.setattr(sync_production, "sync_production", fake_sync)
+    monkeypatch.setattr(sync_production, "sync_tonnage", lambda s, e: {f"ตัน {s}..{e}": 4})
     monkeypatch.setattr(
         sync_production,
         "date",
@@ -431,6 +432,8 @@ def test_sync_summary_continues_after_failed_step(monkeypatch):
     monkeypatch.setattr(sync, "sync_car_last_miles", lambda *a: True)
     monkeypatch.setattr(sync, "sync_repair_docs", lambda *a: True)
     monkeypatch.setattr(sync, "sync_po_spend", lambda *a: True)
+    monkeypatch.setattr(sync, "sync_issue", lambda *a: True)
+    monkeypatch.setattr(sync, "sync_issue_lines", lambda *a: True)
 
     result = sync.sync_summary(None, None)
     assert result == {
@@ -444,6 +447,8 @@ def test_sync_summary_continues_after_failed_step(monkeypatch):
         "repair_docs": True,
         "unmatched": True,
         "po_spend": True,
+        "issue": True,
+        "issue_lines": True,
     }
 
 
@@ -1073,12 +1078,13 @@ def test_sync_webweight_button_pulls_everything_since_production_start(client, d
     monkeypatch.setattr(
         sync_production, "sync_production", lambda start, end: calls.append(start) or {"a..b": 5}
     )
+    monkeypatch.setattr(sync_production, "sync_tonnage", lambda start, end: {"ตัน a..b": 2})
     assert client.post("/api/sync/webweight/").status_code == 403
 
     data["user"].is_superuser = True
     data["user"].save()
     res = client.post("/api/sync/webweight/")
-    assert (res.status_code, res.json()["result"]) == (200, {"a..b": 5})
+    assert (res.status_code, res.json()["result"]) == (200, {"a..b": 5, "ตัน a..b": 2})
     assert calls == [date(2026, 1, 1)]
 
 

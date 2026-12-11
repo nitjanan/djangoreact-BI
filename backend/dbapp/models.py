@@ -46,6 +46,16 @@ class BaseAffiliatedCompany(models.Model):
         return self.name
 
 
+class BusinessGroup(models.TextChoices):
+    """กลุ่มธุรกิจ: กำหนดว่าบาท/ตันของแห่งนั้นใช้ตันจากตาชั่งชนิดไหนของ webweight"""
+
+    GYPSUM = "gypsum", "ยิปซัม"
+    STONE = "stone", "หิน"
+    DOLOMITE = "dolomite", "โดโลไมท์"
+    PORT = "port", "ท่าเรือ"
+    TRANSPORT = "transport", "ขนส่ง"  # ไม่มีตาชั่งผลิต บาท/ตันไม่มี
+
+
 class BaseBranchCompany(models.Model):
     id = models.CharField(primary_key=True, max_length=255, unique=True, verbose_name="รหัสสาขาบริษัท")
     code = models.CharField(max_length=255, unique=True, verbose_name="โค้ดสาขาบริษัท")
@@ -59,6 +69,13 @@ class BaseBranchCompany(models.Model):
     )
     name = models.CharField(
         max_length=255, unique=True, verbose_name="ชื่อสาขาบริษัท", blank=True, null=True
+    )
+    # กลุ่มธุรกิจของหน้า Machine Maintenance (ไม่ได้มาจาก webstock ตั้งเองใน Admin)
+    business = models.CharField(
+        max_length=20,
+        choices=BusinessGroup.choices,
+        default=BusinessGroup.STONE,
+        verbose_name="กลุ่มธุรกิจ",
     )
 
     class Meta:
@@ -225,7 +242,8 @@ class SummaryCarDep(models.Model):
 
 class SummaryRepair(models.Model):
     # ใช้แทน year + month สำหรับ query/filter
-    summary_date = models.DateField(db_index=True, null=True, blank=True)
+    # index อยู่ใน Meta (repair_summary_date_idx) ไม่ใส่ db_index ซ้ำ
+    summary_date = models.DateField(null=True, blank=True)
 
     year = models.IntegerField()
     month = models.IntegerField()
@@ -496,8 +514,7 @@ class SummaryRepairDoc(models.Model):
     repair_name = models.CharField(max_length=255, blank=True, default="")
     ma_ref = models.CharField(max_length=30, null=True, blank=True)  # note3
     amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)  # ไม่รวมน้ำมัน
-    # รายการอะไหล่ในใบ (ไม่รวมน้ำมัน): [{stkcod, name, stktyp, qty, unit, amount}]
-    parts = models.JSONField(default=list, blank=True)
+    # รายการอะไหล่ในใบ (ไม่รวมน้ำมัน) อยู่ใน SummaryRepairDocPart (related_name="part_lines")
 
     car = models.ForeignKey(BaseCar, on_delete=models.CASCADE, null=True, blank=True)
     branch_company = models.ForeignKey(
@@ -507,9 +524,52 @@ class SummaryRepairDoc(models.Model):
 
     class Meta:
         db_table = "sum_repair_doc"
+        indexes = [
+            # parts.repair_names ค้นตามเลขที่ใบจ่าย
+            models.Index(fields=["docnum"], name="repair_doc_docnum_idx"),
+        ]
 
     def __str__(self):
         return f"{self.docnum}:{self.car}"
+
+
+class StockItem(models.Model):
+    """รหัสสินค้า + ชื่อ (Express) เก็บครั้งเดียว แทนการเก็บชื่อซ้ำในทุกบรรทัดอะไหล่
+
+    คีย์เป็นคู่ (รหัส, ชื่อ) เพราะต้นทางอาจเปลี่ยนชื่อสินค้าภายหลัง ใบเก่ายังต้องเห็นชื่อเดิม
+    """
+
+    stkcod = models.CharField(max_length=40, blank=True, default="")
+    name = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        db_table = "stock_item"
+        constraints = [
+            models.UniqueConstraint(fields=["stkcod", "name"], name="uniq_stock_item_code_name"),
+        ]
+
+    def __str__(self):
+        return f"{self.stkcod} {self.name}"
+
+
+class SummaryRepairDocPart(models.Model):
+    """บรรทัดอะไหล่ของใบจ่ายสินค้าภายใน (เดิมเก็บเป็น JSON ใน SummaryRepairDoc.parts)
+
+    อ่านเป็นรูปแบบเดิม {stkcod, name, stktyp, qty, unit, amount} ผ่าน services.repair_doc_parts
+    """
+
+    doc = models.ForeignKey(SummaryRepairDoc, on_delete=models.CASCADE, related_name="part_lines")
+    item = models.ForeignKey(StockItem, on_delete=models.PROTECT)
+    stktyp = models.CharField(max_length=50, blank=True, default="")
+    qty = models.DecimalField(max_digits=15, decimal_places=3, default=0)
+    unit = models.CharField(max_length=50, blank=True, default="")
+    amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+
+    class Meta:
+        db_table = "sum_repair_doc_part"
+
+    def __str__(self):
+        return f"{self.doc_id}:{self.item_id}"
 
 
 # PRODUCTION (webweight)
@@ -871,3 +931,175 @@ class SummaryMarketOilPrice(models.Model):
 
     def __str__(self):
         return f"{self.summary_date} {self.price}"
+
+
+# MACHINE MAINTENANCE (ค่าซ่อมบำรุงต่อแห่ง/ต่อเครื่อง และบาท/ตัน)
+class IssueKind(models.TextChoices):
+    """หมวดค่าใช้จ่ายของใบเบิก (webstock stock/exp_issue_summary.py)"""
+
+    PARTS = "parts", "อะไหล่และวัสดุ"
+    FUEL = "fuel", "น้ำมันเชื้อเพลิง"
+    SERVICE = "service", "ค่าบริการ"
+    LUBE = "lube", "น้ำมันหล่อลื่น"
+    GREASE = "grease", "จารบี"
+    EXPLOSIVE = "explosive", "วัตถุระเบิด"  # ต้นทุนการผลิต ไม่นับเป็นค่าซ่อมบำรุง
+
+
+class SummaryIssue(models.Model):
+    """ยอดเบิกพัสดุ (ใบจ่ายอะไหล่ + น้ำมันของ Express ผ่าน webstock) ต่อเดือน/บริษัท/รถ/หมวด
+
+    car ว่าง = remark ที่จับคู่รถไม่ได้ (ศูนย์ต้นทุน เช่น โรงซ่อม หรือรถที่ยังไม่ได้ตั้งค่า) ยังนับในยอดของแห่ง
+    """
+
+    summary_date = models.DateField(db_index=True)  # วันที่ 1 ของเดือน
+    branch_company = models.ForeignKey(BaseBranchCompany, on_delete=models.CASCADE)
+    car = models.ForeignKey(BaseCar, on_delete=models.SET_NULL, null=True, blank=True)
+    car_dep = models.ForeignKey(BaseCarDepartment, on_delete=models.SET_NULL, null=True, blank=True)
+    remark = models.CharField(max_length=255, blank=True, default="")
+    kind = models.CharField(max_length=10, choices=IssueKind.choices)
+    amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    litres = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    lines = models.IntegerField(default=0, verbose_name="จำนวนรายการ")
+
+    class Meta:
+        db_table = "sum_issue"
+        ordering = ("summary_date", "branch_company_id")
+        indexes = [
+            models.Index(fields=["branch_company", "summary_date"], name="issue_branch_date_idx"),
+        ]
+        verbose_name = "สรุปยอดเบิกพัสดุตามหมวด"
+        verbose_name_plural = "สรุปยอดเบิกพัสดุตามหมวด"
+
+    def __str__(self):
+        return (
+            f"{self.summary_date} {self.branch_company_id} {self.car_id or self.remark} {self.kind}"
+        )
+
+
+class IssueLine(models.Model):
+    """บรรทัดใบเบิกพัสดุ (Express ผ่าน webstock) ใช้กับรายงานเครื่องจักรและภาพรวมกลุ่มสินค้า
+
+    รถ/หมวดใช้กติกาเดียวกับ SummaryIssue (car ว่าง = remark ที่จับคู่รถไม่ได้)
+    item_group = 2 ตัวอักษรแรกของรหัสสินค้า (TR-I0-507 -> TR) ว่างถ้ารหัสไม่ใช่รูปแบบนี้
+    """
+
+    date = models.DateField()
+    branch_company = models.ForeignKey(BaseBranchCompany, on_delete=models.CASCADE)
+    car = models.ForeignKey(BaseCar, on_delete=models.SET_NULL, null=True, blank=True)
+    car_dep = models.ForeignKey(BaseCarDepartment, on_delete=models.SET_NULL, null=True, blank=True)
+    remark = models.CharField(max_length=255, blank=True, default="")
+    kind = models.CharField(max_length=10, choices=IssueKind.choices)
+    docnum = models.CharField(max_length=30, blank=True, default="", verbose_name="เลขที่ใบเบิก")
+    stkcod = models.CharField(max_length=40, blank=True, default="", verbose_name="รหัสสินค้า")
+    stkdes = models.CharField(max_length=255, blank=True, default="", verbose_name="ชื่อสินค้า")
+    # ข้อความในบรรทัดใบเบิก (บางบริษัทพิมพ์เป็นหมายเหตุ เช่น "โรงโม่3:SM3")
+    note = models.CharField(max_length=255, blank=True, default="", verbose_name="หมายเหตุ")
+    item_group = models.CharField(max_length=2, blank=True, default="")
+    unit = models.CharField(max_length=30, blank=True, default="")
+    qty = models.DecimalField(max_digits=15, decimal_places=3, default=0)
+    amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+
+    class Meta:
+        db_table = "issue_line"
+        ordering = ("date", "docnum", "id")
+        indexes = [
+            models.Index(fields=["branch_company", "date"], name="issue_line_branch_date_idx"),
+            models.Index(fields=["car", "date"], name="issue_line_car_date_idx"),
+            models.Index(fields=["item_group", "date"], name="issue_line_group_date_idx"),
+        ]
+        verbose_name = "บรรทัดใบเบิกพัสดุ"
+        verbose_name_plural = "บรรทัดใบเบิกพัสดุ"
+
+    def __str__(self):
+        return f"{self.date} {self.docnum} {self.stkcod}"
+
+
+class WeightCompanyMap(models.Model):
+    """บริษัทของ webweight (company code) -> บริษัทใน dashboard ใช้รวมตันของแห่ง
+
+    รหัสสองระบบคนละชุด (KRD = กงตาก 3 = Y4) แถวสร้างเองตอน sync ส่วนบริษัทใน dashboard เลือกใน Admin
+    """
+
+    company_code = models.CharField(
+        primary_key=True, max_length=20, verbose_name="บริษัท (webweight)"
+    )
+    branch_company = models.ForeignKey(
+        BaseBranchCompany,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="weight_companies",
+        verbose_name="บริษัทใน dashboard",
+    )
+
+    class Meta:
+        db_table = "weight_company_map"
+        ordering = ("company_code",)
+        verbose_name = "บริษัท webweight"
+        verbose_name_plural = "จับคู่บริษัท webweight กับบริษัทใน dashboard"
+
+    def __str__(self):
+        return self.company_code
+
+
+class SummaryTonnage(models.Model):
+    """ยอดตันรายเดือนต่อบริษัท webweight / ชนิดตาชั่ง (1 = ขาย, 2 = โรงโม่/ผลิต) ไม่นับรายการยกเลิก"""
+
+    SELL = 1
+    MILL = 2
+
+    summary_date = models.DateField(db_index=True)
+    company_code = models.CharField(max_length=20)
+    weight_type = models.PositiveSmallIntegerField()
+    # ตาชั่งผลิตแยกตามบ่อ/แหล่งต้นทาง (mill_name) เช่น "บ่อทุ่งใหญ่มิเนอรัล(เสี่ยอ้อ)" ตาชั่งขาย = ""
+    mill = models.CharField(max_length=255, blank=True, default="")
+    tons = models.DecimalField(max_digits=18, decimal_places=3, default=0)
+    tickets = models.IntegerField(default=0)
+
+    class Meta:
+        db_table = "sum_tonnage"
+        ordering = ("summary_date", "company_code", "weight_type")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["summary_date", "company_code", "weight_type", "mill"],
+                name="uniq_tonnage_month_mill",
+            ),
+        ]
+        verbose_name = "สรุปตันรายเดือน (webweight)"
+        verbose_name_plural = "สรุปตันรายเดือน (webweight)"
+
+    def __str__(self):
+        return f"{self.summary_date} {self.company_code} {self.weight_type}"
+
+
+def plate_key(text):
+    """ทะเบียนรถสำหรับจับคู่ข้ามระบบ: ตัดช่องว่างทั้งหมด ("82- 1254" = "82-1254")"""
+    return "".join((text or "").split())
+
+
+class SummaryTruckTonnage(models.Model):
+    """ตัน/เที่ยวรายเดือนต่อทะเบียนรถที่ขึ้นตาชั่งผลิตของ webweight (weight_type = 2)
+
+    ใช้ดูว่ารถบรรทุกทำงานอยู่บริษัทไหนแต่ละเดือน (ประวัติย้ายเครื่อง) และลิตร/ตันของรถเอง
+    plate = car_registration_name ตัดช่องว่าง จับคู่กับ BaseCar.name ด้วย plate_key
+    """
+
+    summary_date = models.DateField(db_index=True)
+    company_code = models.CharField(max_length=20)
+    plate = models.CharField(max_length=120, db_index=True)
+    tons = models.DecimalField(max_digits=18, decimal_places=3, default=0)
+    tickets = models.IntegerField(default=0)
+
+    class Meta:
+        db_table = "sum_truck_tonnage"
+        ordering = ("summary_date", "company_code", "plate")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["summary_date", "company_code", "plate"], name="uniq_truck_tonnage_month"
+            ),
+        ]
+        verbose_name = "ตันรายเดือนต่อทะเบียนรถ (webweight)"
+        verbose_name_plural = "ตันรายเดือนต่อทะเบียนรถ (webweight)"
+
+    def __str__(self):
+        return f"{self.summary_date} {self.company_code} {self.plate}"

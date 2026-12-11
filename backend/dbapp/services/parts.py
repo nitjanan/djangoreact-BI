@@ -12,6 +12,7 @@ from collections import defaultdict
 
 from dbapp.models import SummaryMaintenance, SummaryMaintenancePart, SummaryRepairDoc
 from dbapp.services.dashboard import UNKNOWN, doc_event_key, ticketless_docs
+from dbapp.services.repair_doc_parts import with_parts
 
 TOP_PARTS = 15
 
@@ -111,8 +112,7 @@ def doc_jobs(base_filter):
     parts มีรูปแบบเดียวกับ _row (ใส่ ext_id = key ให้ _top_parts นับจำนวนครั้ง)
     """
     events = {}
-    fields = ("id", "docnum", "parts")
-    docs = ticketless_docs(base_filter, fields)
+    docs = with_parts(ticketless_docs(base_filter, ("id", "docnum")))
     for d in docs:
         if not any(is_part(p.get("stktyp")) for p in d["parts"]):
             continue

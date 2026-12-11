@@ -36,6 +36,17 @@
       ],
       "port": 8000,
       "autoPort": false
+    },
+    {
+      "name": "webweight-local",
+      "runtimeExecutable": "../djangoweight/venv/Scripts/python.exe",
+      "runtimeArgs": [
+        "../djangoweight/manage.py",
+        "runserver",
+        "127.0.0.1:8001"
+      ],
+      "port": 8001,
+      "autoPort": false
     }
   ]
 }
