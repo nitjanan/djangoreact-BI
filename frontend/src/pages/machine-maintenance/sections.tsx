@@ -56,14 +56,17 @@ export function MachineGroupCompare({
   if (!machines) return <Skeleton className="h-72 w-full rounded-xl" />;
 
   const fleetOf = (site: string, dep: number) =>
-    machines.fleet.find((f) => f.site_id === site && f.car_dep_id === dep)
+    machines.fleet.find((f) => f.site_id === site && f.machine_group_id === dep)
       ?.count ?? 0;
   const depSize = new Map<number, number>();
   for (const f of machines.fleet) {
-    if (f.car_dep_id)
-      depSize.set(f.car_dep_id, (depSize.get(f.car_dep_id) ?? 0) + f.count);
+    if (f.machine_group_id)
+      depSize.set(
+        f.machine_group_id,
+        (depSize.get(f.machine_group_id) ?? 0) + f.count,
+      );
   }
-  const options = machines.car_deps
+  const options = machines.machine_groups
     .filter((d) => depSize.get(d.id))
     .sort((a, b) => (depSize.get(b.id) ?? 0) - (depSize.get(a.id) ?? 0));
   const dep = options.find((d) => d.id === picked)?.id ?? options[0]?.id;
@@ -71,7 +74,7 @@ export function MachineGroupCompare({
 
   const rows = data.sites.map((s) => {
     const ms = machines.machines.filter(
-      (m) => m.site_id === s.id && m.car_dep_id === dep,
+      (m) => m.site_id === s.id && m.machine_group_id === dep,
     );
     const amount = ms.reduce(
       (t, m) =>

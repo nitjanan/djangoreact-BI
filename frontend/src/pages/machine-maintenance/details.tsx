@@ -96,7 +96,7 @@ export type Period = {
   /** ประเภทยานพาหนะที่กรองบนหน้า (null = ทุกประเภท) */
   carType: number | null;
   /** กลุ่มเครื่องจักรที่กรองบนหน้า (null = ทุกกลุ่ม) */
-  carDep: number | null;
+  groupId: number | null;
 };
 
 type Nav = {
@@ -144,7 +144,7 @@ const sumKinds = (m: MmMachineRow, kinds: IssueKindCode[]) =>
   kinds.reduce((t, k) => t + (m.amounts[k] ?? 0), 0);
 
 function depKey(m: MmMachineRow) {
-  if (m.car_dep_id) return String(m.car_dep_id);
+  if (m.machine_group_id) return String(m.machine_group_id);
   return m.is_cost_centre ? "cc" : "none";
 }
 
@@ -152,7 +152,7 @@ function depName(machines: MmMachines | undefined, key: string) {
   if (key === "cc") return COST_CENTRE;
   if (key === "none") return NO_GROUP;
   return (
-    machines?.car_deps.find((d) => String(d.id) === key)?.name ?? `กลุ่ม #${key}`
+    machines?.machine_groups.find((d) => String(d.id) === key)?.name ?? `กลุ่ม #${key}`
   );
 }
 
@@ -341,7 +341,7 @@ const REGISTRY_COLORS = [
 type RegistryLineKey = {
   month: string;
   site: string;
-  carDep: number | null;
+  groupId: number | null;
   label: string;
 };
 
@@ -381,8 +381,8 @@ function RegistryPanel({
     data.sites.find((s) => s.id === id)?.name ?? id;
   const depName = (id: number | null) =>
     id === null
-      ? COST_CENTRE
-      : (reg?.car_deps.find((d) => d.id === id)?.name ?? NO_GROUP);
+      ? NO_GROUP
+      : (reg?.machine_groups.find((d) => d.id === id)?.name ?? NO_GROUP);
 
   const view = useMemo(() => {
     if (!reg) return null;
@@ -391,17 +391,17 @@ function RegistryPanel({
         (compare || r.site_id === site) &&
         (group === "all" ||
           (group === "0"
-            ? r.car_dep_id === null
-            : r.car_dep_id === Number(group))),
+            ? r.machine_group_id === null
+            : r.machine_group_id === Number(group))),
     );
     const total = (r: (typeof rows)[number]) =>
       Object.values(r.amounts).reduce((t, v) => t + (v ?? 0), 0);
     // แถวแยก: เทียบแห่ง = แห่ง, รายแห่ง = กลุ่มเครื่องจักร
     const entityOf = (r: (typeof rows)[number]) =>
-      compare ? r.site_id : String(r.car_dep_id ?? 0);
+      compare ? r.site_id : String(r.machine_group_id ?? 0);
     const order = compare
       ? data.sites.map((s) => s.id)
-      : [...reg.car_deps.map((d) => String(d.id)), "0"];
+      : [...reg.machine_groups.map((d) => String(d.id)), "0"];
     const present = new Set(rows.map(entityOf));
     const entities = order
       .filter((e) => present.has(e))
@@ -465,7 +465,7 @@ function RegistryPanel({
     lineKey && {
       site: lineKey.site,
       month: lineKey.month,
-      carDep: lineKey.carDep,
+      groupId: lineKey.groupId,
       carType: period.carType,
     },
   );
@@ -553,12 +553,12 @@ function RegistryPanel({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">ทุกกลุ่มเครื่องจักร</SelectItem>
-              {reg?.car_deps.map((d) => (
+              {reg?.machine_groups.map((d) => (
                 <SelectItem key={d.id} value={String(d.id)}>
                   {d.name}
                 </SelectItem>
               ))}
-              <SelectItem value="0">{COST_CENTRE}</SelectItem>
+              <SelectItem value="0">{NO_GROUP}</SelectItem>
             </SelectContent>
           </Select>,
         )}
@@ -777,13 +777,13 @@ function RegistryPanel({
                     const key: RegistryLineKey = {
                       month: e.month,
                       site: compare ? e.entity.key : site,
-                      carDep: compare ? groupFilter : Number(e.entity.key),
+                      groupId: compare ? groupFilter : Number(e.entity.key),
                       label: `${monthYear(e.month)} · ${compare ? e.entity.name : `${siteName(site)} · ${e.entity.name}`}${compare && groupFilter !== null ? ` · ${depName(groupFilter || null)}` : ""}`,
                     };
                     const active =
                       lineKey?.month === key.month &&
                       lineKey.site === key.site &&
-                      lineKey.carDep === key.carDep;
+                      lineKey.groupId === key.groupId;
                     const newMonth =
                       i === 0 || view.entries[i - 1].month !== e.month;
                     return (
@@ -1001,7 +1001,7 @@ function AllMachinesPanel({
   const rows = useMemo(() => {
     if (!machines) return [];
     const sites = new Map(data.sites.map((s) => [s.id, s]));
-    const deps = new Map(machines.car_deps.map((d) => [d.id, d.name]));
+    const deps = new Map(machines.machine_groups.map((d) => [d.id, d.name]));
     return machines.machines
       .map((m) => {
         const site = sites.get(m.site_id);
@@ -1012,8 +1012,8 @@ function AllMachinesPanel({
         return {
           m,
           site: site?.name ?? m.site_id,
-          group: m.car_dep_id
-            ? (deps.get(m.car_dep_id) ?? NO_GROUP)
+          group: m.machine_group_id
+            ? (deps.get(m.machine_group_id) ?? NO_GROUP)
             : m.is_cost_centre
               ? COST_CENTRE
               : NO_GROUP,
@@ -1428,9 +1428,9 @@ function CardDrill({
               (r) =>
                 data.sites.some((s) => s.id === r.site_id) &&
                 (!site || r.site_id === site.id) &&
-                (period.carDep === null || r.car_dep_id === period.carDep) &&
+                (period.groupId === null || r.machine_group_id === period.groupId) &&
                 (!view.dep ||
-                  (depId === null ? r.car_dep_id === null : r.car_dep_id === depId)),
+                  (depId === null ? r.machine_group_id === null : r.machine_group_id === depId)),
             );
             const byMonth = (reg?.months ?? []).map((m) => {
               const rs = regRows.filter((r) => r.month === m);
@@ -1733,7 +1733,7 @@ function MachineReportPanel({
           <>
             รายงานเครื่องจักร · {data.site.name}
             {data.car
-              ? ` · ${data.car.car_dep ?? NO_GROUP}`
+              ? ` · ${data.car.machine_group ?? NO_GROUP}`
               : ` · ${COST_CENTRE}`}
           </>
         }
@@ -2523,12 +2523,12 @@ function CompareSite({
   if (!machines) return <Skeleton className="h-96 w-full" />;
   const site = data.sites.find((s) => s.id === view.site);
   const list = machines.machines
-    .filter((m) => m.site_id === view.site && m.car_dep_id === view.dep)
+    .filter((m) => m.site_id === view.site && m.machine_group_id === view.dep)
     .map((m) => ({ m, v: sumKinds(m, MAINTENANCE_KINDS) }))
     .sort((a, b) => b.v - a.v);
   const fleet =
     machines.fleet.find(
-      (f) => f.site_id === view.site && f.car_dep_id === view.dep,
+      (f) => f.site_id === view.site && f.machine_group_id === view.dep,
     )?.count ?? list.length;
   const max = Math.max(1, ...list.map((x) => x.v));
   return (

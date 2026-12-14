@@ -12,6 +12,7 @@ from dbapp.models import (
     BaseCarDepartment,
     BaseCarType,
     IssueLine,
+    MachineGroup,
     SummaryCarDep,
     SummaryIssue,
     SummaryProductionWork,
@@ -35,6 +36,11 @@ from dbapp.services.machine_maintenance_detail import (
 TODAY = date(2026, 3, 15)
 
 
+def group_id(code):
+    """กลุ่มเครื่องจักรที่ migration 0048 ใส่ไว้ (CRP = โรงโม่, TRK = รถบรรทุก/รถพ่วง)"""
+    return MachineGroup.objects.get(code=code).id
+
+
 @pytest.fixture
 def setup(db):
     WeightCompanyMap.objects.all().delete()  # ไม่ใช้ค่าตั้งต้นจาก migration
@@ -51,8 +57,12 @@ def setup(db):
     mill = BaseCarDepartment.objects.create(id=5, name="เครื่องจักรโรงโม่")
     truck = BaseCarDepartment.objects.create(id=6, name="รถบรรทุก")
     cars = {
-        "jaw": BaseCar.objects.create(id=1, code="SM1", name="Jaw#1", car_dep=mill),
-        "truck": BaseCar.objects.create(id=2, code="T1", name="รถบรรทุก 1", car_dep=truck),
+        "jaw": BaseCar.objects.create(
+            id=1, code="SM1", name="Jaw#1", car_dep=mill, machine_group_id=group_id("CRP")
+        ),
+        "truck": BaseCar.objects.create(
+            id=2, code="T1", name="รถบรรทุก 1", car_dep=truck, machine_group_id=group_id("TRK")
+        ),
     }
     user = User.objects.create_user("u", password="pw")
     profile = UserProfile.objects.create(user=user)
@@ -64,6 +74,7 @@ def issue(company, month, kind, amount, car=None, remark="", litres=0):
     return SummaryIssue.objects.create(
         summary_date=date(2026, month, 1), branch_company=company, kind=kind, amount=amount,
         litres=litres, car=car, car_dep=car.car_dep if car else None, remark=remark,
+        machine_group=car.machine_group if car else None,
     )  # fmt: skip
 
 
@@ -171,7 +182,7 @@ def test_sites_kinds_and_baht_per_ton_by_business(setup):
         ("Y1", None),
     ]
     assert other["count"] == 2
-    assert {d["name"] for d in data["car_deps"]} == {"เครื่องจักรโรงโม่", "รถบรรทุก"}
+    assert [g["code"] for g in data["machine_groups"]] == ["CRP", "TRK"]  # ตามลำดับกลุ่ม
 
 
 def test_machine_group_and_month_filters(setup):
@@ -182,7 +193,7 @@ def test_machine_group_and_month_filters(setup):
     issue(companies["S1"], 2, "parts", 50, remark="โรงซ่อม")
 
     data = build_machine_maintenance(
-        user, "S1", 2026, today=TODAY, month_from=2, month_to=2, car_dep=5
+        user, "S1", 2026, today=TODAY, month_from=2, month_to=2, machine_group=group_id("CRP")
     )
 
     assert data["months"] == ["2026-02"]
@@ -201,7 +212,7 @@ def test_api_checks_company_access(setup):
     )
     assert client.get("/api/machine-maintenance/", {"company": "R1"}).status_code == 403
     assert (
-        client.get("/api/machine-maintenance/", {"company": "S1", "car_dep": "x"}).status_code
+        client.get("/api/machine-maintenance/", {"company": "S1", "machine_group": "x"}).status_code
         == 400
     )
 
@@ -209,6 +220,7 @@ def test_api_checks_company_access(setup):
 def line(company, day, kind, amount, stkcod, car=None, remark="", qty=1, unit="ชิ้น", stkdes="x"):
     return IssueLine.objects.create(
         date=day, branch_company=company, car=car, car_dep=car.car_dep if car else None,
+        machine_group=car.machine_group if car else None,
         remark=remark, kind=kind, docnum="IV1", stkcod=stkcod, stkdes=stkdes,
         item_group=sync.item_group(stkcod), unit=unit, qty=qty, amount=amount,
     )  # fmt: skip
@@ -276,7 +288,9 @@ def test_machines_report_and_materials(setup):
     assert by_name["Jaw#1"]["fuel_litres"] == 10.0
     assert by_name["โรงซ่อม"]["is_cost_centre"] is True
     # ทะเบียน 2 เครื่อง (รวมเครื่องที่ยังไม่มีรายการเบิก)
-    assert {"site_id": "01", "car_dep_id": 5, "count": 2} in data["fleet"]
+    BaseCar.objects.create(id=3, code="SM2", name="Jaw#2", machine_group_id=group_id("CRP"))
+    data = build_mm_machines(user, "ALL", 2026, today=TODAY)
+    assert {"site_id": "01", "machine_group_id": group_id("CRP"), "count": 2} in data["fleet"]
 
     line(s1, date(2025, 4, 2), "parts", 99, "TR-1", car=cars["jaw"])  # เกิน 12 เดือน
     line(s1, date(2025, 5, 2), "parts", 100, "TR-1", car=cars["jaw"])
@@ -289,6 +303,7 @@ def test_machines_report_and_materials(setup):
         ("2026-04", "FA", 200.0),
     ]
     assert report["car"]["car_dep"] == "เครื่องจักรโรงโม่"
+    assert report["car"]["machine_group"] == "โรงโม่"
     centre = build_machine_report(user, "01", remark="โรงซ่อม", end_month="2026-04")
     assert [r["amount"] for r in centre["lines"]] == [7.0]
     with pytest.raises(CompanyAccessDenied):
@@ -316,17 +331,16 @@ def test_registry_monthly_rows_and_lines(setup):
     issue(y1, 2, "parts", 70, car=cars["truck"])
     data = build_registry(user, "ALL", 2026, today=TODAY)
     assert data["months"] == ["2026-01", "2026-02", "2026-03"]
-    got = [(r["month"], r["site_id"], r["car_dep_id"], r["amounts"], r["fuel_litres"])
+    got = [(r["month"], r["site_id"], r["machine_group_id"], r["amounts"], r["fuel_litres"])
            for r in data["rows"]]  # fmt: skip
     assert got == [
-        ("2026-01", "01", 5, {"parts": 1000.0, "fuel": 300.0}, 10.0),
+        ("2026-01", "01", group_id("CRP"), {"parts": 1000.0, "fuel": 300.0}, 10.0),
         ("2026-02", "01", None, {"service": 50.0}, 0.0),
-        ("2026-02", "07", 6, {"parts": 70.0}, 0.0),
+        ("2026-02", "07", group_id("TRK"), {"parts": 70.0}, 0.0),
     ]
-    assert {d["name"] for d in data["car_deps"]} == {"เครื่องจักรโรงโม่", "รถบรรทุก"}
-    assert [
-        r["site_id"] for r in build_registry(user, "ALL", 2026, today=TODAY, car_dep=6)["rows"]
-    ] == ["07"]
+    assert {g["name"] for g in data["machine_groups"]} == {"โรงโม่", "รถบรรทุก/รถพ่วง"}
+    trucks = build_registry(user, "ALL", 2026, today=TODAY, machine_group=group_id("TRK"))
+    assert [r["site_id"] for r in trucks["rows"]] == ["07"]
 
     line(s1, date(2026, 1, 5), "parts", 100, "TR-A", car=cars["jaw"])
     line(s1, date(2026, 1, 9), "service", 7, "SV-1", remark="โรงซ่อม")
@@ -342,7 +356,8 @@ def test_registry_monthly_rows_and_lines(setup):
         ("SV", group_name("SV")),
     ]
     assert [r["amount"] for r in build_registry_lines(user, "01", "2026-01", 0)["lines"]] == [7.0]
-    assert [r["amount"] for r in build_registry_lines(user, "01", "2026-01", 5)["lines"]] == [100.0]
+    jaw_lines = build_registry_lines(user, "01", "2026-01", group_id("CRP"))["lines"]
+    assert [r["amount"] for r in jaw_lines] == [100.0]
     with pytest.raises(CompanyAccessDenied):
         build_registry_lines(user, "06", "2026-01")
 
@@ -503,3 +518,136 @@ def test_sub_site_shows_its_tons_inside_parent_site(setup):
             "doc_prefix": "Oท", "doc_label": "วัตถุระเบิด", "doc_amount": 250.0,
         }
     ]  # fmt: skip
+
+
+def test_sync_base_maps_machine_group_by_code(setup, monkeypatch):
+    """webstock ส่ง id กลุ่มของ webstock -> dashboard ผูกกลุ่มด้วย code"""
+    groups = [
+        {"id": 91, "code": "CRP", "name": "โรงโม่ (ใหม่)", "color": "#000000", "sort_order": 1,
+         "is_rental": False, "is_machine": True},
+        {"id": 92, "code": "XNEW", "name": "กลุ่มใหม่", "color": "", "sort_order": 30,
+         "is_rental": False, "is_machine": True},
+    ]  # fmt: skip
+    cars = [
+        {"id": 1, "code": "SM1", "name": "Jaw#1", "car_dep": None, "car_type": None,
+         "machine_group": 92},
+        {"id": 2, "code": "T1", "name": "รถบรรทุก 1", "car_dep": None, "car_type": None,
+         "machine_group": None},
+        # webstock รุ่นเก่า: ไม่มี key -> คงกลุ่มเดิม
+        {"id": 5, "code": "X5", "name": "เก่า", "car_dep": None, "car_type": None},
+    ]  # fmt: skip
+    BaseCar.objects.create(id=5, code="X5", name="เก่า", machine_group_id=group_id("EXC"))
+    api = {"/exp/basemachinegroup/api/": groups, "/exp/basecar/api/": cars}
+    monkeypatch.setattr(sync, "get_base_url", lambda: "")
+    monkeypatch.setattr(sync, "get_api_data", lambda url: api.get(url, []))
+
+    assert sync.sync_base_data()["machine_group"] is True
+
+    assert MachineGroup.objects.get(code="CRP").name == "โรงโม่ (ใหม่)"
+    groups_of = dict(BaseCar.objects.values_list("id", "machine_group__code"))
+    assert groups_of == {1: "XNEW", 2: None, 5: "EXC"}
+
+
+def test_sync_base_keeps_car_groups_when_webstock_has_no_group_api(setup, monkeypatch):
+    cars = [{"id": 1, "code": "SM1", "name": "Jaw#1", "car_dep": None, "car_type": None,
+             "machine_group": 3}]  # fmt: skip
+    monkeypatch.setattr(sync, "get_base_url", lambda: "")
+    monkeypatch.setattr(
+        sync, "get_api_data", lambda url: cars if url == "/exp/basecar/api/" else []
+    )
+
+    assert sync.sync_base_data()["machine_group"] is False
+    assert BaseCar.objects.get(id=1).machine_group.code == "CRP"
+
+
+def test_refresh_machine_groups_uses_car_then_cost_centre_remark(setup):
+    from dbapp.models import MachineGroupRemark
+    from dbapp.services.machine_group import refresh_machine_groups
+
+    companies, cars, _ = setup
+    s1, y1 = companies["S1"], companies["Y1"]
+    jaw = SummaryIssue.objects.create(
+        summary_date=date(2026, 1, 1), branch_company=s1, car=cars["jaw"], kind="parts", amount=1
+    )
+    pump = issue(s1, 1, "parts", 2, remark="เครื่อง X ตัวที่4")
+    other_site = issue(y1, 1, "parts", 3, remark="เครื่อง X ตัวที่4")
+    pump_line = line(s1, date(2026, 1, 3), "parts", 2, "TR-1", remark="เครื่อง X ตัวที่4")
+    MachineGroupRemark.objects.create(
+        branch_company=s1, remark="เครื่อง X ตัวที่4", machine_group_id=group_id("PMP")
+    )
+
+    assert refresh_machine_groups() is True
+
+    def code(obj):
+        obj.refresh_from_db()
+        return obj.machine_group.code if obj.machine_group else None
+
+    assert (code(jaw), code(pump), code(other_site), code(pump_line)) == ("CRP", "PMP", None, "PMP")
+
+    # ย้ายกลุ่มของรถใน webstock แล้ว refresh: ยอดเดิมย้ายตาม
+    BaseCar.objects.filter(id=cars["jaw"].id).update(machine_group_id=group_id("CRR"))
+    refresh_machine_groups()
+    assert code(jaw) == "CRR"
+
+
+def test_car_type_options_follow_selected_machine_group(setup):
+    companies, cars, user = setup
+    crusher = BaseCarType.objects.create(name="jaw")
+    ten_wheel = BaseCarType.objects.create(name="รถบรรทุก 10 ล้อ")
+    BaseCar.objects.filter(id=cars["jaw"].id).update(car_type=crusher)
+    BaseCar.objects.filter(id=cars["truck"].id).update(car_type=ten_wheel)
+    issue(companies["S1"], 1, "parts", 1000, car=cars["jaw"])
+    issue(companies["S1"], 1, "parts", 400, car=cars["truck"])
+
+    every = build_machine_maintenance(user, "S1", 2026, today=TODAY)
+    crp = build_machine_maintenance(user, "S1", 2026, today=TODAY, machine_group=group_id("CRP"))
+
+    assert [t["name"] for t in every["car_types"]] == ["jaw", "รถบรรทุก 10 ล้อ"]
+    assert [t["name"] for t in crp["car_types"]] == ["jaw"]
+    # ตัวเลือกกลุ่มยังแสดงทุกกลุ่มที่มียอด (ไม่ถูกกรองตามกลุ่มที่เลือก)
+    assert [g["code"] for g in crp["machine_groups"]] == ["CRP", "TRK"]
+
+
+def test_cost_centre_keyword_rules_after_explicit_remark_map(setup):
+    from dbapp.models import MachineGroupRemark
+    from dbapp.services.machine_group import refresh_machine_groups, rule_group
+
+    assert rule_group("งานก่อสร้างโรงโม่(ฐานโรงโม่)") == "FAC"
+    assert rule_group("เปลี่ยนสายพานคอนเวย์ท่อนที่ 2") == "CNV"  # สายพานก่อนกฎกว้าง
+    assert rule_group("ปั้มน้ำ Cortex Pump EA100/32") == "PMP"
+    assert rule_group("อุปกรณ์ใช้ในสำนักงาน") == "CC"
+    assert rule_group("ถังพักลม") is None
+    assert rule_group("ท่อสูบน้ำ 16 นิ้ว เช่า") == "CTR"  # เช่าก่อนกฎปั๊ม/สูบน้ำ
+    assert rule_group("Sumitomo Sh210 (เช่ากษิรา)") == "CTR"
+    assert rule_group("ปุ๋ยแอมโมเนียมไนเตรท") == "CC"
+    assert rule_group("วัตถุระเบิดกงตาก1") == "CC"
+    assert rule_group("ตัดน้ำมันสูญเสีย มิ.ย-ก.ค.69") == "CC"
+    assert rule_group("current transformer") is None
+    assert rule_group("ผสมปุ๋ย") == "CC"
+    assert rule_group("เจาะระเบิด") == "CC"
+    assert rule_group("เครื่องมือช่าง") == "TOOL"
+    assert rule_group("ค่าใช้จ่ายเจาะหิน") == "CC"
+    assert rule_group("หม้อจุด Nonel-Scorpion HBR-1") == "CC"
+    assert rule_group("เบ็ตเตล็ดสิ้นเปลือง") == "CC"
+    assert rule_group("ความปลอดภัยในการทำงาน") == "CC"
+    assert rule_group("ค่าบริการตรวจเชคเครื่องจักร") == "CC"
+    assert rule_group("งานปรับปรุงแนวกันฝุ่นโรงแต่งแร่") == "CC"  # rent ต้องเป็นต้นคำ
+
+    companies, _, _ = setup
+    s1 = companies["S1"]
+    built = issue(s1, 1, "parts", 1, remark="งานก่อสร้างโรงโม่")
+    mapped = issue(s1, 1, "parts", 2, remark="ก่อสร้างฐานปั๊ม")
+    unknown = issue(s1, 1, "parts", 3, remark="ถังพักลม")
+    built_line = line(s1, date(2026, 1, 3), "parts", 1, "TR-1", remark="งานก่อสร้างโรงโม่")
+    # ตั้งเองใน admin ชนะกฎ
+    MachineGroupRemark.objects.create(
+        branch_company=s1, remark="ก่อสร้างฐานปั๊ม", machine_group_id=group_id("PMP")
+    )
+
+    refresh_machine_groups()
+
+    def code(obj):
+        obj.refresh_from_db()
+        return obj.machine_group.code if obj.machine_group else None
+
+    assert [code(o) for o in (built, mapped, unknown, built_line)] == ["FAC", "PMP", None, "FAC"]

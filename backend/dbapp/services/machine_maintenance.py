@@ -22,11 +22,11 @@ from django.db.models import Sum
 from dbapp.models import (
     BaseBranchCompany,
     BaseCar,
-    BaseCarDepartment,
     BaseCarType,
     BusinessGroup,
     IssueKind,
     IssueLine,
+    MachineGroup,
     SummaryIssue,
     SummaryTonnage,
     WeightCompanyMap,
@@ -42,7 +42,25 @@ MAINTENANCE_KINDS = [k for k in KINDS if k not in (FUEL, EXPLOSIVE)]
 BUSINESS_ORDER = [b.value for b in BusinessGroup]
 TOP_MACHINES = 10
 # กลุ่มเครื่องจักรที่นับเป็นโรงโม่ (การ์ดอันดับแยกจากเครื่องจักรอื่น ตามต้นแบบ)
-CRUSHER_DEP_KEYWORD = "โรงโม่"
+CRUSHER_GROUPS = {"CRP", "CRR"}
+
+
+def group_options(group_ids):
+    """ตัวเลือกกลุ่มเครื่องจักร (ตาม Mockup) เรียงตามลำดับของกลุ่ม"""
+    return [
+        {"id": g.id, "code": g.code, "name": g.name, "color": g.color}
+        for g in MachineGroup.objects.filter(id__in=group_ids)
+    ]
+
+
+def type_options(issues):
+    """ตัวเลือกประเภทย่อย = ชนิดรถของเครื่องที่มียอด (ศูนย์ต้นทุนไม่มีชนิดรถ)"""
+    type_ids = set(issues.exclude(car__car_type=None).values_list("car__car_type_id", flat=True))
+    return [
+        {"id": t.id, "name": t.name}
+        for t in BaseCarType.objects.filter(id__in=type_ids).order_by("name")
+    ]
+
 
 # รหัสบริษัทแม่ใน dashboard -> [(ชื่อเหมืองย่อย, คำในชื่อบ่อต้นทางของตาชั่งผลิต,
 #                                 เลขเอกสารชุดของเหมืองย่อย, ชื่อยอดของชุดนั้น)]
@@ -133,7 +151,7 @@ def rank_machines(machines, sites, site_names):
 
     แต่ละกลุ่มมี 2 อันดับ: ตามยอดค่าซ่อม และตามบาท/ตัน (ค่าซ่อมของเครื่อง ÷ ตันผลิตของแห่ง)
     """
-    deps = dict(BaseCarDepartment.objects.values_list("id", "name"))
+    groups = {g.id: g for g in MachineGroup.objects.all()}
     site_tons = {s["id"]: s["tons"] for s in sites}
     entries = [
         (key, m)
@@ -144,13 +162,13 @@ def rank_machines(machines, sites, site_names):
     rows = {"crusher": [], "other": []}
     for (bid, car_id, _), m in entries:
         car = cars.get(car_id)
-        dep = deps.get(m.get("car_dep_id")) or ""
+        group = groups.get(m.get("machine_group_id"))
         row = {
             "car_id": car_id,
             "code": (car.code or "").strip() if car else "",
             "name": car.name if car else "",
             "is_cost_centre": False,
-            "car_dep": dep or None,
+            "machine_group": group.name if group else None,
             "site_id": bid,
             "site_code": site_names.get(bid, ("", ""))[0],
             "site_name": site_names.get(bid, ("", ""))[1],
@@ -159,7 +177,7 @@ def rank_machines(machines, sites, site_names):
             "fuel_litres": _r(m["litres"]),
             "baht_per_ton": _per_ton(m["maintenance"], site_tons.get(bid)),
         }
-        rows["crusher" if CRUSHER_DEP_KEYWORD in dep else "other"].append(row)
+        rows["crusher" if group and group.code in CRUSHER_GROUPS else "other"].append(row)
 
     def per_ton(row):
         return (row["baht_per_ton"] is not None, row["baht_per_ton"] or 0, row["maintenance"])
@@ -181,7 +199,7 @@ def build_machine_maintenance(
     today=None,
     month_from=None,
     month_to=None,
-    car_dep=None,
+    machine_group=None,
     car_type=None,
 ):
     today = today or date.today()
@@ -200,25 +218,21 @@ def build_machine_maintenance(
         summary_date__month__gte=lo + 1,
         summary_date__month__lte=hi,
     )
-    # ตัวเลือกกลุ่มเครื่องจักร = แผนกรถที่มียอดในช่วงนี้ (ก่อนกรอง)
-    dep_ids = set(issues.exclude(car_dep=None).values_list("car_dep_id", flat=True))
-    car_deps = [
-        {"id": d.id, "name": d.name}
-        for d in BaseCarDepartment.objects.filter(id__in=dep_ids).order_by("name")
-    ]
-    # ตัวเลือกประเภทยานพาหนะ = ชนิดรถของเครื่องที่มียอดในช่วงนี้ (ศูนย์ต้นทุนไม่มีชนิดรถ)
-    type_ids = set(issues.exclude(car__car_type=None).values_list("car__car_type_id", flat=True))
-    car_types = [
-        {"id": t.id, "name": t.name}
-        for t in BaseCarType.objects.filter(id__in=type_ids).order_by("name")
-    ]
-    if car_dep:
-        issues = issues.filter(car_dep_id=car_dep)
+    # ตัวเลือกกลุ่มเครื่องจักร = กลุ่มที่มียอดในช่วงนี้ (ก่อนกรอง)
+    machine_groups = group_options(
+        set(issues.exclude(machine_group=None).values_list("machine_group_id", flat=True))
+    )
+    if machine_group:
+        issues = issues.filter(machine_group_id=machine_group)
+    # ตัวเลือกประเภทย่อย = ชนิดรถในกลุ่มที่เลือก (กรอง 2 ชั้น: กลุ่ม -> ประเภทย่อย)
+    car_types = type_options(issues)
     if car_type:
         issues = issues.filter(car__car_type_id=car_type)
 
     rows = list(
-        issues.values("branch_company_id", "summary_date", "car_id", "car_dep_id", "remark", "kind")
+        issues.values(
+            "branch_company_id", "summary_date", "car_id", "machine_group_id", "remark", "kind"
+        )
         .annotate(amount=Sum("amount"), litres=Sum("litres"))
         .order_by()
     )
@@ -243,7 +257,7 @@ def build_machine_maintenance(
             trend[month][kind] += amount
         key = (bid, row["car_id"], "" if row["car_id"] else row["remark"])
         machine = machines[key]
-        machine["car_dep_id"] = row["car_dep_id"]
+        machine["machine_group_id"] = row["machine_group_id"]
         if kind == FUEL:
             site_litres[bid] += float(row["litres"] or 0)
             machine["fuel"] += amount
@@ -353,8 +367,8 @@ def build_machine_maintenance(
         # เดือนล่าสุดของปีปัจจุบันยังไม่จบเดือน
         "partial_month": year == today.year and hi == today.month,
         "kinds": [{"code": k.value, "name": k.label} for k in IssueKind],
-        "car_deps": car_deps,
-        "car_dep": car_dep,
+        "machine_groups": machine_groups,
+        "machine_group": machine_group,
         "car_types": car_types,
         "car_type": car_type,
         "totals": {

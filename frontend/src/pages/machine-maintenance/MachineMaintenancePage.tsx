@@ -56,7 +56,7 @@ import { MachineGroupCompare, MaterialGroups } from "./sections";
 export default function MachineMaintenancePage() {
   const me = useCurrentUser();
   const params = useDashboardParams(me);
-  const [carDep, setCarDep] = useState<number | null>(null);
+  const [groupId, setGroupId] = useState<number | null>(null);
   const [carType, setCarType] = useState<number | null>(null);
   const [kind, setKind] = useState<string>(ALL_KINDS);
   const { data, isLoading, error } = useMachineMaintenance(
@@ -64,7 +64,7 @@ export default function MachineMaintenancePage() {
     params.year ?? null,
     params.monthFrom ?? null,
     params.monthTo ?? null,
-    carDep,
+    groupId,
     carType,
   );
   const machines = useMmMachines(
@@ -72,7 +72,7 @@ export default function MachineMaintenancePage() {
     params.year ?? null,
     params.monthFrom ?? null,
     params.monthTo ?? null,
-    carDep,
+    groupId,
     carType,
   ).data;
   // หน้าต่างรายละเอียดซ้อนกันได้ (การ์ด -> เครื่อง) ปุ่ม "กลับ" ย้อนทีละชั้น
@@ -84,7 +84,7 @@ export default function MachineMaintenancePage() {
     monthFrom: params.monthFrom ?? null,
     monthTo: params.monthTo ?? null,
     carType,
-    carDep,
+    groupId,
   };
 
   if (!params.company) {
@@ -132,8 +132,12 @@ export default function MachineMaintenancePage() {
               <div className="flex flex-wrap items-center gap-2">
                 <Filters
                   data={data}
-                  carDep={carDep}
-                  onCarDep={setCarDep}
+                  groupId={groupId}
+                  onGroupId={(v) => {
+                    // ประเภทย่อยเป็นชั้นที่ 2 ของกลุ่ม เปลี่ยนกลุ่มแล้วเริ่มเลือกประเภทย่อยใหม่
+                    setGroupId(v);
+                    setCarType(null);
+                  }}
                   carType={carType}
                   onCarType={setCarType}
                   kind={kind}
@@ -144,15 +148,15 @@ export default function MachineMaintenancePage() {
                   company={params.company}
                   data={data}
                   period={period}
-                  carDep={carDep}
+                  groupId={groupId}
                   filterText={[
                     periodSummary(data),
-                    carDep
-                      ? `กลุ่มเครื่องจักร ${data.car_deps.find((d) => d.id === carDep)?.name ?? carDep}`
+                    groupId
+                      ? `กลุ่มเครื่องจักร ${data.machine_groups.find((d) => d.id === groupId)?.name ?? groupId}`
                       : "ทุกกลุ่มเครื่องจักร",
                     carType
                       ? `ประเภท ${data.car_types.find((t) => t.id === carType)?.name ?? carType}`
-                      : "ทุกประเภทยานพาหนะ",
+                      : "ทุกประเภทย่อย",
                   ].join(" · ")}
                 />
               </div>
@@ -193,7 +197,6 @@ export default function MachineMaintenancePage() {
 
       {data && data.sites.length > 0 && (
         <>
-          <Efficiency data={data} />
           <SiteSummary
             data={data}
             kind={kind}
@@ -219,6 +222,7 @@ export default function MachineMaintenancePage() {
               })
             }
           />
+          <Efficiency data={data} />
           <MachineGroupCompare
             data={data}
             machines={machines}
@@ -249,16 +253,16 @@ function periodSummary(data: MachineMaintenance) {
 
 function Filters({
   data,
-  carDep,
-  onCarDep,
+  groupId,
+  onGroupId,
   carType,
   onCarType,
   kind,
   onKind,
 }: {
   data: MachineMaintenance;
-  carDep: number | null;
-  onCarDep: (v: number | null) => void;
+  groupId: number | null;
+  onGroupId: (v: number | null) => void;
   carType: number | null;
   onCarType: (v: number | null) => void;
   kind: string;
@@ -267,8 +271,8 @@ function Filters({
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">
       <Select
-        value={carDep ? String(carDep) : "all"}
-        onValueChange={(v) => onCarDep(v === "all" ? null : Number(v))}
+        value={groupId ? String(groupId) : "all"}
+        onValueChange={(v) => onGroupId(v === "all" ? null : Number(v))}
       >
         <SelectTrigger
           className="w-52"
@@ -279,8 +283,13 @@ function Filters({
         </SelectTrigger>
         <SelectContent>
           <SelectItem value="all">ทุกกลุ่มเครื่องจักร</SelectItem>
-          {data.car_deps.map((d) => (
+          {data.machine_groups.map((d) => (
             <SelectItem key={d.id} value={String(d.id)}>
+              <span
+                aria-hidden
+                className="inline-block size-2.5 rounded-full"
+                style={{ background: d.color || "var(--muted-foreground)" }}
+              />
               {d.name}
             </SelectItem>
           ))}
@@ -293,7 +302,7 @@ function Filters({
         <SelectTrigger
           className="w-52"
           aria-label="ประเภทย่อย"
-          title="ประเภทย่อย (เลือกแล้วไม่นับศูนย์ต้นทุนที่ไม่ผูกรถ)"
+          title="ประเภทย่อยในกลุ่มที่เลือก (เลือกแล้วไม่นับศูนย์ต้นทุนที่ไม่ผูกรถ)"
         >
           <SelectValue />
         </SelectTrigger>
@@ -395,99 +404,107 @@ function Kpis({
   );
   return (
     // แบบงบการเงิน: ยอดรวมบรรทัดบน แยกประเภทด้านล่าง | รายการที่ไม่นับเป็นค่าซ่อมอยู่คอลัมน์ขวา
+    // วางตามความกว้างของกล่องเอง (container query) ไม่ใช่ความกว้างจอ: เปิด sidebar แล้วกล่องแคบลงจะไม่ล้นทับกัน
     <section
       aria-label="สรุปค่าใช้จ่าย"
-      className="grid gap-5 rounded-xl bg-white/[0.06] p-5 ring-1 ring-white/10 lg:grid-cols-[minmax(0,1fr)_22rem]"
+      className="@container rounded-xl bg-white/[0.06] p-5 ring-1 ring-white/10"
     >
-      <div className="grid content-start gap-2">
-        <button
-          type="button"
-          className={`${hit} flex flex-wrap items-baseline justify-between gap-x-4 border-b-2 border-white/30 px-2 pb-2`}
-          onClick={() => onOpen("maintenance")}
-        >
-          <span className="grid">
-            <span className="text-base font-semibold">ค่าซ่อมบำรุงรวม</span>
-            <span className="text-xs text-plate-muted">
-              กดเพื่อดูรายแห่ง/รายเครื่อง
-            </span>
-          </span>
-          <span className="font-heading text-4xl font-semibold tracking-tight tabular-nums">
-            {num(t.maintenance, 2)}
-            {unit}
-          </span>
-        </button>
-        <ul className="grid">
-          {parts.map((p) => (
-            <li key={p.card}>
-              <button
-                type="button"
-                className={`${hit} grid w-full grid-cols-[minmax(0,1fr)_auto_4rem] sm:grid-cols-[10.5rem_minmax(0,1fr)_10rem_4.5rem] items-center gap-3 px-2 py-1.5 text-sm`}
-                onClick={() => onOpen(p.card)}
-              >
-                <span className="flex items-center gap-2 truncate">
-                  <span
-                    className="size-2.5 shrink-0 rounded-sm brightness-150"
-                    style={{ background: p.color }}
-                    aria-hidden
-                  />
-                  {p.label}
-                </span>
-                <span
-                  className="hidden h-2 overflow-hidden rounded-full bg-white/15 sm:block"
-                  aria-hidden
-                >
-                  <span
-                    className="block h-full rounded-full brightness-150"
-                    style={{ width: `${share(p.value)}%`, background: p.color }}
-                  />
-                </span>
-                <span className="text-right font-heading text-lg font-semibold tabular-nums">
-                  {num(p.value, 2)}
-                </span>
-                <span className="text-right text-plate-muted tabular-nums">
-                  {num(share(p.value), 2)}%
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
-      <div className="grid grid-rows-[auto_1fr_1fr] gap-2 border-t border-dashed border-white/30 pt-4 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-5">
-        <h2 className="px-2 text-sm text-plate-muted">แยกจากค่าซ่อมบำรุง</h2>
-        {others.map((o) => (
+      <div className="grid gap-5 @4xl:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="@container/kpi grid min-w-0 content-start gap-2">
           <button
-            key={o.card}
             type="button"
-            className={`${hit} grid content-center gap-0.5 bg-white/[0.05] px-3 py-2 ring-1 ring-white/10`}
-            onClick={() => onOpen(o.card)}
+            className={`${hit} flex flex-wrap items-baseline justify-between gap-x-4 border-b-2 border-white/30 px-2 pb-2`}
+            onClick={() => onOpen("maintenance")}
           >
-            <span className="flex items-center gap-2 text-sm">
-              <span
-                className="size-2.5 shrink-0 rounded-sm brightness-150"
-                style={{ background: o.color }}
-                aria-hidden
-              />
-              {o.label}
+            <span className="grid">
+              <span className="text-base font-semibold">ค่าซ่อมบำรุงรวม</span>
+              <span className="text-xs text-plate-muted">
+                กดเพื่อดูรายแห่ง/รายเครื่อง
+              </span>
             </span>
-            <span className="font-heading text-2xl font-semibold tabular-nums">
-              {num(o.value, 2)}
+            <span className="font-heading text-3xl font-semibold tracking-tight tabular-nums @lg/kpi:text-4xl">
+              {num(t.maintenance, 2)}
               {unit}
             </span>
-            {o.note && (
-              <span className="text-xs text-plate-muted">{o.note}</span>
-            )}
           </button>
-        ))}
+          <ul className="grid">
+            {parts.map((p) => (
+              <li key={p.card}>
+                <button
+                  type="button"
+                  className={`${hit} grid w-full grid-cols-[minmax(0,1fr)_auto_4rem] items-center gap-3 @xl/kpi:grid-cols-[9rem_minmax(3rem,1fr)_auto_4.5rem] px-2 py-1.5 text-sm`}
+                  onClick={() => onOpen(p.card)}
+                >
+                  <span className="flex items-center gap-2 truncate">
+                    <span
+                      className="size-2.5 shrink-0 rounded-sm brightness-150"
+                      style={{ background: p.color }}
+                      aria-hidden
+                    />
+                    {p.label}
+                  </span>
+                  <span
+                    className="hidden h-2 overflow-hidden rounded-full bg-white/15 @xl/kpi:block"
+                    aria-hidden
+                  >
+                    <span
+                      className="block h-full rounded-full brightness-150"
+                      style={{
+                        width: `${share(p.value)}%`,
+                        background: p.color,
+                      }}
+                    />
+                  </span>
+                  <span className="text-right font-heading text-lg font-semibold tabular-nums">
+                    {num(p.value, 2)}
+                  </span>
+                  <span className="text-right text-plate-muted tabular-nums">
+                    {num(share(p.value), 2)}%
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="grid min-w-0 gap-2 border-t border-dashed border-white/30 pt-4 @xl:grid-cols-2 @4xl:grid-cols-1 @4xl:grid-rows-[auto_1fr_1fr] @4xl:border-t-0 @4xl:border-l @4xl:pt-0 @4xl:pl-5">
+          <h2 className="px-2 text-sm text-plate-muted @xl:col-span-2 @4xl:col-span-1">
+            แยกจากค่าซ่อมบำรุง
+          </h2>
+          {others.map((o) => (
+            <button
+              key={o.card}
+              type="button"
+              className={`${hit} grid content-center gap-0.5 bg-white/[0.05] px-3 py-2 ring-1 ring-white/10`}
+              onClick={() => onOpen(o.card)}
+            >
+              <span className="flex items-center gap-2 text-sm">
+                <span
+                  className="size-2.5 shrink-0 rounded-sm brightness-150"
+                  style={{ background: o.color }}
+                  aria-hidden
+                />
+                {o.label}
+              </span>
+              <span className="font-heading text-2xl font-semibold break-all tabular-nums">
+                {num(o.value, 2)}
+                {unit}
+              </span>
+              {o.note && (
+                <span className="text-xs text-plate-muted">{o.note}</span>
+              )}
+            </button>
+          ))}
+        </div>
       </div>
     </section>
   );
 }
 
 const JUMPS = [
-  ["mm-efficiency", "บาท/ตัน"],
   ["mm-sites", "รายแห่ง"],
   ["mm-trend", "แนวโน้มรายเดือน"],
   ["mm-top", "เครื่องจักรต้นทุนสูง"],
+  ["mm-efficiency", "บาท/ตัน"],
   ["mm-compare", "เทียบกลุ่มเครื่องจักร"],
   ["mm-materials", "กลุ่มสินค้า"],
 ] as const;
@@ -1326,7 +1343,7 @@ function Trend({ data, kind }: { data: MachineMaintenance; kind: string }) {
 
 /** กลุ่มเครื่องจักร: ไม่ผูกรถ = ศูนย์ต้นทุน, รถที่ยังไม่ได้ตั้งแผนก = ไม่ระบุกลุ่ม */
 function machineGroup(m: MmMachine) {
-  if (m.car_dep) return m.car_dep;
+  if (m.machine_group) return m.machine_group;
   return m.is_cost_centre ? COST_CENTRE : NO_GROUP;
 }
 

@@ -18,7 +18,6 @@ from django.db.models import Count, Sum
 from dbapp.models import (
     BaseBranchCompany,
     BaseCar,
-    BaseCarDepartment,
     BusinessGroup,
     IssueKind,
     IssueLine,
@@ -36,7 +35,7 @@ from dbapp.services.dashboard import (
     user_companies,
     work_rows,
 )
-from dbapp.services.machine_maintenance import tons_by_branch
+from dbapp.services.machine_maintenance import group_options, tons_by_branch
 from dbapp.services.po_spend import month_count, month_window
 
 KINDS = [k.value for k in IssueKind]
@@ -113,7 +112,7 @@ def build_mm_machines(
     today=None,
     month_from=None,
     month_to=None,
-    car_dep=None,
+    machine_group=None,
     car_type=None,
 ):
     company_ids = resolve_company_ids(user, company_code)
@@ -126,12 +125,12 @@ def build_mm_machines(
             summary_date__month__gte=first,
             summary_date__month__lte=last,
         )
-    if car_dep:
-        issues = issues.filter(car_dep_id=car_dep)
+    if machine_group:
+        issues = issues.filter(machine_group_id=machine_group)
     if car_type:
         issues = issues.filter(car__car_type_id=car_type)
     rows = (
-        issues.values("branch_company_id", "car_id", "car_dep_id", "remark", "kind")
+        issues.values("branch_company_id", "car_id", "machine_group_id", "remark", "kind")
         .annotate(amount=Sum("amount"), litres=Sum("litres"))
         .order_by()
     )
@@ -148,7 +147,7 @@ def build_mm_machines(
                 "site_id": site,
                 "car_id": car_id,
                 "remark": remark,
-                "car_dep_id": row["car_dep_id"],
+                "machine_group_id": row["machine_group_id"],
                 "amounts": dict.fromkeys(KINDS, 0.0),
                 "fuel_litres": 0.0,
             },
@@ -172,33 +171,33 @@ def build_mm_machines(
             }
         )
 
-    # ทะเบียนเครื่องต่อแห่ง/กลุ่มเครื่องจักร = ทะเบียน webstock (sum_car_dep) รวมเครื่องที่มีรายการเบิก
+    # ทะเบียนเครื่องต่อแห่ง/กลุ่มเครื่องจักร = ทะเบียน webstock (sum_car_dep, ext_id = BaseCar.id)
+    # รวมเครื่องที่มีรายการเบิก กลุ่มของเครื่อง = BaseCar.machine_group
     fleet = defaultdict(set)
-    registry = SummaryCarDep.objects.filter(branch_company_id__in=company_ids)
-    if car_dep:
-        registry = registry.filter(car_dep_id=car_dep)
+    cars_in_scope = BaseCar.objects.exclude(machine_group=None)
+    if machine_group:
+        cars_in_scope = cars_in_scope.filter(machine_group_id=machine_group)
     if car_type:
-        # ทะเบียน webstock: ext_id = BaseCar.id
-        registry = registry.filter(
-            ext_id__in=BaseCar.objects.filter(car_type_id=car_type).values("id")
-        )
-    for site, dep, ext_id in registry.values_list("branch_company_id", "car_dep_id", "ext_id"):
-        fleet[(site, dep)].add(ext_id)
+        cars_in_scope = cars_in_scope.filter(car_type_id=car_type)
+    car_group = dict(cars_in_scope.values_list("id", "machine_group_id"))
+    for site, ext_id in SummaryCarDep.objects.filter(
+        branch_company_id__in=company_ids, ext_id__in=list(car_group)
+    ).values_list("branch_company_id", "ext_id"):
+        fleet[(site, car_group[ext_id])].add(ext_id)
     for m in result:
-        if m["car_id"] and m["car_dep_id"]:
-            fleet[(m["site_id"], m["car_dep_id"])].add(m["car_id"])
+        if m["car_id"] and m["machine_group_id"]:
+            fleet[(m["site_id"], m["machine_group_id"])].add(m["car_id"])
 
-    dep_ids = {dep for _, dep in fleet} | {m["car_dep_id"] for m in result if m["car_dep_id"]}
+    group_ids = {g for _, g in fleet} | {
+        m["machine_group_id"] for m in result if m["machine_group_id"]
+    }
     return {
         "machines": sorted(result, key=lambda m: (m["site_id"], m["name"] or "")),
         "fleet": [
-            {"site_id": site, "car_dep_id": dep, "count": len(ids)}
-            for (site, dep), ids in sorted(fleet.items())
+            {"site_id": site, "machine_group_id": group, "count": len(ids)}
+            for (site, group), ids in sorted(fleet.items())
         ],
-        "car_deps": [
-            {"id": d.id, "name": d.name}
-            for d in BaseCarDepartment.objects.filter(id__in=dep_ids).order_by("name")
-        ],
+        "machine_groups": group_options(group_ids),
     }
 
 
@@ -425,7 +424,11 @@ def build_machine_report(user, site_id, car_id=None, remark="", end_month=None):
     start = end - relativedelta(months=REPORT_MONTHS - 1)
     months = [f"{start + relativedelta(months=i):%Y-%m}" for i in range(REPORT_MONTHS)]
 
-    car = BaseCar.objects.select_related("car_dep").filter(id=car_id).first() if car_id else None
+    car = (
+        BaseCar.objects.select_related("car_dep", "machine_group").filter(id=car_id).first()
+        if car_id
+        else None
+    )
     first_data = IssueLine.objects.order_by("date").values_list("date", flat=True).first()
     rows = lines.filter(date__gte=start, date__lt=end + relativedelta(months=1)).values(
         "date", "docnum", "kind", "item_group", "stkcod", "stkdes", "note", "qty", "unit", "amount"
@@ -438,6 +441,7 @@ def build_machine_report(user, site_id, car_id=None, remark="", end_month=None):
                 "code": (car.code or "").strip(),
                 "name": car.name,
                 "car_dep": car.car_dep.name if car.car_dep else None,
+                "machine_group": car.machine_group.name if car.machine_group else None,
             }
             if car
             else None
@@ -475,13 +479,13 @@ def build_registry(
     today=None,
     month_from=None,
     month_to=None,
-    car_dep=None,
+    machine_group=None,
     car_type=None,
 ):
     """ทะเบียนข้อมูลเบิกพัสดุ: ยอดต่อเดือน/แห่ง/กลุ่มเครื่องจักร แยกหมวด + จำนวนบรรทัดใบเบิก
 
     หน้าเว็บรวมเป็นแบบเทียบแห่ง (แยกตามแห่ง) หรือดูรายแห่ง (แยกตามกลุ่มเครื่องจักร)
-    car_dep_id ว่าง = ศูนย์ต้นทุน/รถที่ยังไม่ตั้งกลุ่ม
+    machine_group_id ว่าง = ยังไม่ระบุกลุ่มเครื่องจักร
     """
     company_ids = resolve_company_ids(user, company_code)
     year, first, last = _period(year, today, month_from, month_to)
@@ -494,58 +498,55 @@ def build_registry(
             summary_date__month__gte=first,
             summary_date__month__lte=last,
         )
-    if car_dep:
-        issues = issues.filter(car_dep_id=car_dep)
+    if machine_group:
+        issues = issues.filter(machine_group_id=machine_group)
     if car_type:
         issues = issues.filter(car__car_type_id=car_type)
     grouped = {}
     for row in (
-        issues.values("summary_date", "branch_company_id", "car_dep_id", "kind")
+        issues.values("summary_date", "branch_company_id", "machine_group_id", "kind")
         .annotate(amount=Sum("amount"), litres=Sum("litres"), lines=Sum("lines"))
         .order_by()
     ):
-        key = (f"{row['summary_date']:%Y-%m}", row["branch_company_id"], row["car_dep_id"])
+        key = (f"{row['summary_date']:%Y-%m}", row["branch_company_id"], row["machine_group_id"])
         g = grouped.setdefault(key, {"amounts": {}, "fuel_litres": 0.0, "lines": 0})
         g["amounts"][row["kind"]] = g["amounts"].get(row["kind"], 0.0) + float(row["amount"] or 0)
         g["fuel_litres"] += float(row["litres"] or 0)
         g["lines"] += int(row["lines"] or 0)
-    dep_ids = {dep for _, _, dep in grouped if dep}
+    group_ids = {group for _, _, group in grouped if group}
     return {
         "months": months,
         "rows": [
             {
                 "month": month,
                 "site_id": site,
-                "car_dep_id": dep,
+                "machine_group_id": group,
                 "amounts": {k: _r(v) for k, v in g["amounts"].items() if v},
                 "fuel_litres": _r(g["fuel_litres"]),
                 "lines": g["lines"],
             }
-            for (month, site, dep), g in sorted(
+            for (month, site, group), g in sorted(
                 grouped.items(), key=lambda item: (item[0][0], item[0][1], item[0][2] or 0)
             )
         ],
-        "car_deps": [
-            {"id": d.id, "name": d.name}
-            for d in BaseCarDepartment.objects.filter(id__in=dep_ids).order_by("name")
-        ],
+        "machine_groups": group_options(group_ids),
     }
 
 
-def build_registry_lines(user, site_id, month, car_dep=None, car_type=None):
+def build_registry_lines(user, site_id, month, machine_group=None, car_type=None):
     """บรรทัดใบเบิกของแห่งในเดือนหนึ่ง (month = "YYYY-MM")
 
-    car_dep: None = ทุกกลุ่ม, 0 = ศูนย์ต้นทุน/ไม่ระบุกลุ่ม, อื่น ๆ = BaseCarDepartment.id
+    machine_group: None = ทุกกลุ่ม, 0 = ยังไม่ระบุกลุ่ม, อื่น ๆ = MachineGroup.id
     """
     site = _allowed_site(user, site_id)
     start = date.fromisoformat(f"{month}-01")
     lines = IssueLine.objects.filter(
         branch_company_id=site.id, date__gte=start, date__lt=start + relativedelta(months=1)
     )
-    if car_dep == 0:
-        lines = lines.filter(car_dep=None)
-    elif car_dep:
-        lines = lines.filter(car_dep_id=car_dep)
+    if machine_group == 0:
+        lines = lines.filter(machine_group=None)
+    elif machine_group:
+        lines = lines.filter(machine_group_id=machine_group)
     if car_type:
         lines = lines.filter(car__car_type_id=car_type)
     rows = list(

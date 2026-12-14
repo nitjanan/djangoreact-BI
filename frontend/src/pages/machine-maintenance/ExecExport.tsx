@@ -14,7 +14,7 @@ export function ExecExport({
   company,
   data,
   period,
-  carDep,
+  groupId,
   filterText,
 }: {
   company: string;
@@ -25,7 +25,7 @@ export function ExecExport({
     monthTo: number | null;
     carType: number | null;
   };
-  carDep: number | null;
+  groupId: number | null;
   filterText: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -55,7 +55,7 @@ export function ExecExport({
     siteIds: [...selected],
     mode,
     filterText,
-    carDep,
+    groupId,
   });
   const run = async () => {
     if (!reg.data || !selected.size) return;

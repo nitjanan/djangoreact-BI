@@ -18,6 +18,8 @@ from dbapp.models import (
     BaseCarType,
     BaseRepairType,
     BaseVisible,
+    MachineGroup,
+    MachineGroupRemark,
     ProductionMachineMap,
     ProductionSite,
     ReportSubscription,
@@ -31,6 +33,7 @@ from dbapp.models import (
     WeightCompanyMap,
     mill_cars,
 )
+from dbapp.services.machine_group import refresh_machine_groups
 from dbapp.services.sync_production import rebuild_production_work
 
 
@@ -84,9 +87,11 @@ class BaseCarAdmin(ImportExportModelAdmin):
     ]
 
     list_display = [
-        "id", "code", "name", "car_dep", "car_type", "start_year", "brand", "car_model",
+        "id", "code", "name", "car_dep", "car_type", "machine_group", "start_year", "brand",
+        "car_model",
     ]  # fmt: skip
-    search_fields = ["code", "name", "car_type__name", "car_dep__name"]
+    list_filter = ["machine_group"]
+    search_fields = ["code", "name", "car_type__name", "car_dep__name", "machine_group__name"]
     form = BaseCarAdminForm
 
 
@@ -465,3 +470,39 @@ admin.site.register(ProductionMachineMap, ProductionMachineMapAdmin)
 admin.site.register(SummaryProduction, SummaryProductionAdmin)
 admin.site.register(ReportSubscription, ReportSubscriptionAdmin)
 admin.site.register(WeightCompanyMap, WeightCompanyMapAdmin)
+
+
+class MachineGroupAdmin(admin.ModelAdmin):
+    """กลุ่มมาจาก webstock (sync ทับชื่อ/สี/ลำดับ) แก้ที่ webstock"""
+
+    list_display = ["code", "name", "color", "sort_order", "is_rental", "is_machine"]
+    search_fields = ["code", "name"]
+
+
+class MachineGroupRemarkAdmin(ImportExportModelAdmin):
+    """กลุ่มของศูนย์ต้นทุน (ใบเบิกที่ไม่ผูกรถ) แก้แล้วยอดเบิกย้อนหลังเปลี่ยนกลุ่มตามทันที"""
+
+    list_display = ["branch_company", "remark", "machine_group"]
+    list_filter = ["branch_company", "machine_group"]
+    search_fields = ["remark"]
+    list_select_related = ["branch_company", "machine_group"]
+
+    def _refresh(self, request):
+        refresh_machine_groups()
+        self.message_user(request, "อัปเดตกลุ่มเครื่องจักรของยอดเบิกแล้ว", messages.SUCCESS)
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        self._refresh(request)
+
+    def delete_model(self, request, obj):
+        super().delete_model(request, obj)
+        self._refresh(request)
+
+    def delete_queryset(self, request, queryset):
+        super().delete_queryset(request, queryset)
+        self._refresh(request)
+
+
+admin.site.register(MachineGroup, MachineGroupAdmin)
+admin.site.register(MachineGroupRemark, MachineGroupRemarkAdmin)

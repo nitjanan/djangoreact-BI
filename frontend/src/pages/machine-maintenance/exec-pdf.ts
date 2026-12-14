@@ -172,14 +172,14 @@ export type ExecArgs = {
   siteIds: string[]
   mode: 'full' | 'overview'
   filterText: string
-  carDep: number | null
+  groupId: number | null
 }
 
 export const pdfFileName = () => `รายงานการซ่อมบำรุงเครื่องจักร_${todayText().replace(/\//g, '-')}.pdf`
 
 /** เอกสาร HTML ของรายงาน: #source = บล็อกต้นฉบับแยกตามส่วน (ภาพรวม / รายแห่ง) รอจัดลงแผ่นใน #pages */
-export function buildExecutiveHtml({ data, reg, siteIds, mode, filterText, carDep }: ExecArgs) {
-  const rows = reg.rows.filter((r) => carDep === null || r.car_dep_id === carDep)
+export function buildExecutiveHtml({ data, reg, siteIds, mode, filterText, groupId }: ExecArgs) {
+  const rows = reg.rows.filter((r) => groupId === null || r.machine_group_id === groupId)
   const sites = data.sites
     .filter((s) => siteIds.includes(s.id))
     .map((s) => {

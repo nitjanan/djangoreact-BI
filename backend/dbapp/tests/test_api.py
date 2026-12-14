@@ -434,6 +434,7 @@ def test_sync_summary_continues_after_failed_step(monkeypatch):
     monkeypatch.setattr(sync, "sync_po_spend", lambda *a: True)
     monkeypatch.setattr(sync, "sync_issue", lambda *a: True)
     monkeypatch.setattr(sync, "sync_issue_lines", lambda *a: True)
+    monkeypatch.setattr(sync, "refresh_machine_groups", lambda *a: True)
 
     result = sync.sync_summary(None, None)
     assert result == {
@@ -449,6 +450,7 @@ def test_sync_summary_continues_after_failed_step(monkeypatch):
         "po_spend": True,
         "issue": True,
         "issue_lines": True,
+        "machine_group": True,
     }
 
 

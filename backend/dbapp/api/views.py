@@ -287,7 +287,7 @@ class MachineMaintenanceView(APIView):
                 params.get("year"),
                 month_from=params["month_from"],
                 month_to=params["month_to"],
-                car_dep=params["car_dep"],
+                machine_group=params["machine_group"],
                 car_type=params["car_type"],
             )
         except CompanyAccessDenied as exc:
@@ -310,7 +310,7 @@ class MachineMaintenanceMachinesView(APIView):
                 params.get("year"),
                 month_from=params["month_from"],
                 month_to=params["month_to"],
-                car_dep=params["car_dep"],
+                machine_group=params["machine_group"],
                 car_type=params["car_type"],
             )
         except CompanyAccessDenied as exc:
@@ -333,7 +333,7 @@ class MachineMaintenanceRegistryView(APIView):
                 params.get("year"),
                 month_from=params["month_from"],
                 month_to=params["month_to"],
-                car_dep=params["car_dep"],
+                machine_group=params["machine_group"],
                 car_type=params["car_type"],
             )
         except CompanyAccessDenied as exc:
@@ -354,7 +354,7 @@ class MachineMaintenanceRegistryLinesView(APIView):
                 request.user,
                 params["site"],
                 params["month"],
-                params["car_dep"],
+                params["machine_group"],
                 params["car_type"],
             )
         except CompanyAccessDenied as exc:
