@@ -352,6 +352,27 @@ def test_daily_sync_runs_base_then_recent_summary(monkeypatch):
     assert order == ["base", ("summary", date(2026, 8, 1), date(2026, 11, 20))]
 
 
+def test_daily_sync_covers_machine_maintenance_data(monkeypatch):
+    """งานตั้งเวลารายวัน (sync_webstock / sync_webweight / update_summary_from_api)
+    ต้องอัปเดตข้อมูลหน้า Machine Maintenance: ยอดเบิก บรรทัดใบเบิก กลุ่มเครื่องจักร และตัน"""
+    from dbapp.services import sync, sync_production
+
+    called = []
+    for name in [n for n in vars(sync) if n.startswith("sync_") and n != "sync_summary"] + [
+        "refresh_machine_groups"
+    ]:
+        if callable(getattr(sync, name)):
+            monkeypatch.setattr(sync, name, lambda *a, _n=name: called.append(_n) or True)
+    sync.run_daily_sync(today=date(2026, 11, 20))
+    assert {"sync_issue", "sync_issue_lines", "refresh_machine_groups"} <= set(called)
+
+    weight = []
+    monkeypatch.setattr(sync_production, "sync_production", lambda *a: weight.append("p") or {})
+    monkeypatch.setattr(sync_production, "sync_tonnage", lambda *a: weight.append("t") or {})
+    sync_production.sync_recent_production(today=date(2026, 11, 20))
+    assert weight == ["p", "t"]  # ตันโรงโม่/ตันรายรถ (บาทต่อตัน)
+
+
 def test_sync_without_webstock_config_explains_instead_of_500(client, data):
     # ไม่มี BaseAPI "webstock" -> บอกให้ไปตั้งค่า แทน error 500 ที่ไม่บอกอะไร
     data["user"].is_superuser = True

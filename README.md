@@ -114,8 +114,18 @@ uv run ruff check . && uv run ruff format .
 cd backend
 uv run python manage.py sync_webstock              # ย้อนหลัง 3 เดือน (ใช้ตั้งเวลา)
 uv run python manage.py sync_webstock --months 6   # ย้อนหลัง 6 เดือน
-uv run python manage.py sync_webstock --full       # ตั้งแต่ต้นปี เหมือนปุ่ม "อัปเดตข้อมูล"
+uv run python manage.py sync_webstock --full       # ตั้งแต่ 1 ม.ค. 2026 เหมือนปุ่ม "อัปเดต webstock"
 ```
+
+ข้อมูลที่งานรายวันอัปเดต แยกตามหน้า (ตั้ง 2 งานคือ `sync_webstock` 06:00 และ `sync_webweight` 06:10 ก็ครบทุกหน้า):
+
+| หน้า | ข้อมูล | คำสั่ง / ขั้น |
+|---|---|---|
+| Dashboard, Maintenance | ค่าซ่อม น้ำมัน ชั่วโมงทำงาน ใบแจ้งซ่อม ใบจ่ายอะไหล่ | `sync_webstock` (`repair`, `oil`, `work`, `maintenance`, `repair_docs` ...) |
+| Mine PO Spend | ยอด PO | `sync_webstock` (`po_spend`) |
+| Machine Maintenance | ยอดเบิกพัสดุแยกหมวด, บรรทัดใบเบิก, กลุ่มเครื่องจักร | `sync_webstock` (`issue`, `issue_lines`, `machine_group`) |
+| Machine Maintenance | ตันโรงโม่ / ตันรายรถ (บาทต่อตัน) | `sync_webweight` |
+| Mills | ชั่วโมงแผน/เดินเครื่อง เวลาสูญเสีย ตันตาชั่ง | `sync_webweight` |
 
 พิมพ์ผลทีละขั้น (ผ่าน/ล้ม) ขั้นที่ดึงไม่ได้จะข้ามไปและเก็บข้อมูลเดิมไว้
 แต่คำสั่งจะจบด้วย exit code 1 ให้ Task Scheduler แสดงว่ารอบนั้นไม่สำเร็จ (ดูสาเหตุใน output: `webstock API error ...`)
@@ -142,7 +152,7 @@ Windows Task Scheduler บนเครื่อง server (Create Task):
 แยกจาก `sync_webstock` (webweight ล่ม งาน webstock ยังผ่าน)
 
 1. Admin > Base API เพิ่มแถว `apiname` = `webweight` (URL, ชื่อผู้ใช้, รหัสผ่านของ webweight)
-2. ครั้งแรกรัน `uv run python manage.py sync_webweight --full` (ตั้งแต่ 01/01/2024)
+2. ครั้งแรกรัน `uv run python manage.py sync_webweight --full` (ตั้งแต่ 01/01/2026)
 3. Admin > **จับคู่โรงโม่ webweight กับรถ/เครื่องจักร** เลือก **บริษัทใน dashboard** ก่อน
    (SLC = S1 ศิลาชัย และ JOB = J1 เจ.โอ.บี sync เติมให้เอง) เพราะรหัสรถใช้ร่วมกันหลายบริษัท
    (SM1 มีทั้งศิลาชัยและเจ.โอ.บี) ช่องรถจะมีเฉพาะเครื่องจักรโรงโม่ของบริษัทนั้น แล้วเลือกรถให้แต่ละโรงโม่
@@ -152,6 +162,7 @@ Windows Task Scheduler บนเครื่อง server (Create Task):
    หมวดสาเหตุ (กระบวนการผลิต, คนผลิต, Uncontrol, ระบบมีปัญหา, บำรุงรักษา, ปัญหาอื่นๆ) ไม่ต้องจับคู่
    ช่องรถเลือกได้เฉพาะรถในแผนก "เครื่องจักรโรงโม่" คำสั่งจะพิมพ์รายชื่อโรงโม่และเครื่องจักรที่ยังไม่ได้จับคู่ทุกครั้ง
 4. ตั้ง Task Scheduler อีกงาน Daily 06:10 Arguments `run python manage.py sync_webweight` (ย้อนหลัง 3 เดือน)
+   รวมตันโรงโม่/ตันรายรถที่หน้า Machine Maintenance ใช้คำนวณบาทต่อตัน
 
 ตัวเลขระดับโรงโม่ (ชั่วโมง/ตัน) ให้นับเฉพาะ `line = 1` โรงโม่ที่มีหลาย line บันทึกเวลาซ้ำกันทุก line
 และตาชั่งไม่แยก line (`scale_tons` เท่ากันทุก line) — ช่อง `production_volume` ใน webweight ไม่มีใครกรอก
@@ -164,6 +175,7 @@ Windows Task Scheduler บนเครื่อง server (Create Task):
 #### เรียกผ่าน URL (แบบระบบเดิม)
 
 `GET /update_summary_from_api/` (หรือ `/api/update_summary_from_api/`) ทำงานเหมือนคำสั่ง `sync_webstock`
+ตามด้วย `sync_webweight` ย้อนหลัง 3 เดือน (ครบทุกหน้ารวม Machine Maintenance ในการเรียกครั้งเดียว)
 ใช้ path เดียวกับระบบเดิม (djangodashboard) ต้องเปิด Django ค้างไว้
 
 - **บนเครื่อง server เอง** เปิด URL ได้โดยไม่ต้องใส่รหัส เมื่อตั้ง `ALLOW_LOCAL_SYNC_WITHOUT_TOKEN=true`
