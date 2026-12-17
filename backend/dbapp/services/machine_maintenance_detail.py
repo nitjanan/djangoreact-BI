@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
 from datetime import date
 
@@ -21,6 +22,7 @@ from dbapp.models import (
     BusinessGroup,
     IssueKind,
     IssueLine,
+    MachineGroup,
     SummaryCarDep,
     SummaryIssue,
     SummaryTruckTonnage,
@@ -191,14 +193,38 @@ def build_mm_machines(
     group_ids = {g for _, g in fleet} | {
         m["machine_group_id"] for m in result if m["machine_group_id"]
     }
+    group_codes = dict(MachineGroup.objects.values_list("id", "code"))
+    fleet_cars = BaseCar.objects.in_bulk({i for ids in fleet.values() for i in ids})
     return {
         "machines": sorted(result, key=lambda m: (m["site_id"], m["name"] or "")),
         "fleet": [
-            {"site_id": site, "machine_group_id": group, "count": len(ids)}
+            {
+                "site_id": site,
+                "machine_group_id": group,
+                "count": len(ids),
+                # จำนวนเครื่องเช่าในจำนวนนี้ (ของบริษัท = count - rented)
+                "rented": sum(
+                    1
+                    for i in ids
+                    if i in fleet_cars and is_rented(fleet_cars[i], group_codes.get(group))
+                ),
+            }
             for (site, group), ids in sorted(fleet.items())
         ],
         "machine_groups": group_options(group_ids),
     }
+
+
+# เครื่องเช่า (ตามกฎ isRent ของต้นแบบ): กลุ่มเครื่องจักรเช่า หรือรหัส/ชื่อบอกว่าเช่า
+RENT_GROUPS = {"CTR", "CRR"}
+RENT_PATTERN = re.compile(r"^R-|RENT|เช่า", re.IGNORECASE)
+
+
+def is_rented(car, group_code):
+    """เครื่องเช่า: กลุ่ม CTR/CRR หรือรหัสขึ้นต้น R- หรือรหัส/ชื่อมี RENT / เช่า"""
+    return group_code in RENT_GROUPS or bool(
+        RENT_PATTERN.search(f"{(car.code or '').strip()} {car.name or ''}")
+    )
 
 
 def _allowed_site(user, site_id):
@@ -399,10 +425,14 @@ def machine_moves(user, car):
     }
 
 
-def build_machine_report(user, site_id, car_id=None, remark="", end_month=None):
+def build_machine_report(
+    user, site_id, car_id=None, remark="", end_month=None, start_month=None
+):
     """บรรทัดใบเบิกของเครื่อง (หรือศูนย์ต้นทุน = remark) 12 เดือนจนถึง end_month ("YYYY-MM")
 
     ไม่ระบุ end_month = เดือนล่าสุดที่แห่งนั้นมีข้อมูล
+    start_month ("YYYY-MM") = เลือกช่วงเอง start_month–end_month ไม่เกิน REPORT_MONTHS เดือน
+    (ยาวเกินตัดเหลือเดือนท้าย ๆ, เดือนเริ่มหลังเดือนสิ้นสุดสลับให้)
     """
     site = _allowed_site(user, site_id)
     lines = IssueLine.objects.filter(branch_company_id=site.id)
@@ -422,7 +452,11 @@ def build_machine_report(user, site_id, car_id=None, remark="", end_month=None):
         )
         end = (latest or date.today()).replace(day=1)
     start = end - relativedelta(months=REPORT_MONTHS - 1)
-    months = [f"{start + relativedelta(months=i):%Y-%m}" for i in range(REPORT_MONTHS)]
+    if start_month:
+        start, end = sorted((date.fromisoformat(f"{start_month}-01"), end))
+        start = max(start, end - relativedelta(months=REPORT_MONTHS - 1))
+    span = (end.year - start.year) * 12 + end.month - start.month + 1
+    months = [f"{start + relativedelta(months=i):%Y-%m}" for i in range(span)]
 
     car = (
         BaseCar.objects.select_related("car_dep", "machine_group").filter(id=car_id).first()

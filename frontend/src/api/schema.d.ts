@@ -260,7 +260,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description รายงานเครื่องจักร: บรรทัดใบเบิกของเครื่องเดียวย้อนหลัง 12 เดือน */
+        /** @description รายงานเครื่องจักร: บรรทัดใบเบิกของเครื่องเดียว 12 เดือนย้อนหลัง หรือช่วง start–end ที่เลือก */
         get: operations["machine_maintenance_machine_report_retrieve"];
         put?: never;
         post?: never;
@@ -2538,6 +2538,8 @@ export interface operations {
                 remark?: string;
                 /** @description BaseBranchCompany.id ของแห่ง */
                 site: string;
+                /** @description เดือนแรกของรายงาน YYYY-MM (ว่าง = 12 เดือนจนถึง end) ไม่เกิน 12 เดือน */
+                start?: string | null;
             };
             header?: never;
             path?: never;

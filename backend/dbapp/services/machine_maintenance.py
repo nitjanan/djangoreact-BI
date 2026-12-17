@@ -9,6 +9,9 @@
 - เหมืองย่อย (SUB_SITES): เหมืองที่ไม่มีบริษัทของตัวเอง ข้อมูลอยู่ในบริษัทแม่ ตันแยกได้จาก
   บ่อต้นทางในตาชั่งผลิต ใบเบิกชุดเฉพาะของเหมืองย่อย (เช่น Oท วัตถุระเบิดเสี่ยอ้อ) รวมในบริษัทแม่
   และแสดงยอดแยกไว้ อะไหล่/น้ำมันใช้เครื่องจักรและคนร่วมกับบริษัทแม่ แยกไม่ได้
+- รายโรงโม่ (crushers, ตาม Mockup "บาท/ตันผ่านโรงโม่"): ค่าซ่อมเครื่องกลุ่มโรงโม่ที่ผูกกับโรงโม่
+  ของ webweight (Admin: ตัวโรงโม่ หรือประเภทเครื่องจักรในโรงโม่) ÷ ตันตาชั่งของโรงโม่นั้น
+  เครื่องที่ไม่ได้ผูก หรือผูกหลายโรงโม่ = "ไม่ระบุโรงโม่" (ไม่มีตัน)
 """
 
 from __future__ import annotations
@@ -27,11 +30,14 @@ from dbapp.models import (
     IssueKind,
     IssueLine,
     MachineGroup,
+    ProductionSite,
     SummaryIssue,
+    SummaryProduction,
     SummaryTonnage,
     WeightCompanyMap,
 )
 from dbapp.services.dashboard import last_synced_at, resolve_company_ids
+from dbapp.services.mills import MAIN_LINE, MIN_SCALE_COVERAGE
 from dbapp.services.po_spend import month_count, month_window
 
 FUEL = IssueKind.FUEL.value
@@ -75,9 +81,12 @@ def _r(value, digits=2):
     return round(float(value or 0), digits)
 
 
-def _per_ton(amount, tons):
-    """ไม่มีตัน หรือไม่มียอดเบิกเลย (เช่นแห่งที่ webstock ยังไม่มีใบจ่าย) = None ไม่ใช่ 0 บาท/ตัน"""
-    return round(amount / tons, 2) if tons and amount else None
+def _per_ton(amount, tons, digits=2):
+    """ไม่มีตัน หรือไม่มียอดเบิกเลย (เช่นแห่งที่ webstock ยังไม่มีใบจ่าย) = None ไม่ใช่ 0 บาท/ตัน
+
+    ลิตร/ตันใช้ 4 ตำแหน่ง (ค่าต่อตันมักต่ำกว่า 1 ลิตร)
+    """
+    return round(amount / tons, digits) if tons and amount else None
 
 
 def ton_weight_type(business):
@@ -146,17 +155,112 @@ def sub_site_tons(branches, start, end, car_type=None):
     return result
 
 
+UNASSIGNED_CRUSHER = "ไม่ระบุโรงโม่"
+
+
+def crusher_breakdown(branch_ids, machines, start, end):
+    """{branch_id: [โรงโม่...]} ค่าซ่อม/ลิตรของเครื่องกลุ่มโรงโม่ แยกตามโรงโม่ที่ผูกไว้ + ตันตาชั่งโรงโม่
+
+    machines = {(แห่ง, รถ, remark): {maintenance, litres, machine_group_id}} ของช่วงที่ดู
+    แห่งที่ไม่มีโรงโม่ผูกเครื่องเลย = ไม่มีรายการ (หน้าเว็บใช้บาท/ตันของทั้งแห่งตามเดิม)
+    บาท/ตันคิดเมื่อตาชั่งมีข้อมูลอย่างน้อย MIN_SCALE_COVERAGE ของวันผลิต (กติกาเดียวกับหน้าโรงโม่)
+    """
+    crusher_groups = set(
+        MachineGroup.objects.filter(code__in=CRUSHER_GROUPS).values_list("id", flat=True)
+    )
+    mills = list(
+        ProductionSite.objects.filter(branch_company_id__in=branch_ids)
+        .select_related("company_car")
+        .prefetch_related("machine_maps__company_car")
+        .order_by("name")
+    )
+    owners = defaultdict(set)  # (แห่ง, รถ) -> {site_id}
+    for mill in mills:
+        cars = {mill.company_car.ext_id} if mill.company_car_id else set()
+        cars |= {m.company_car.ext_id for m in mill.machine_maps.all() if m.company_car_id}
+        for car in cars:
+            owners[(mill.branch_company_id, car)].add(mill.site_id)
+    mapped = {site for sites in owners.values() for site in sites}
+    mills = [m for m in mills if m.site_id in mapped]
+
+    scale = defaultdict(lambda: {"days": 0, "scale_days": 0, "tons": 0.0})
+    for r in SummaryProduction.objects.filter(
+        site__in=mills,
+        line=MAIN_LINE,
+        production_date__range=(start, end + relativedelta(day=31)),
+    ).values("site_id", "scale_tons"):
+        t = scale[r["site_id"]]
+        t["days"] += 1
+        if r["scale_tons"] is not None:
+            t["scale_days"] += 1
+            t["tons"] += float(r["scale_tons"])
+
+    units = {
+        m.site_id: {
+            "id": m.site_id, "name": m.name, "branch": m.branch_company_id,
+            "maintenance": 0.0, "litres": 0.0, "cars": set(),
+        }  # fmt: skip
+        for m in mills
+    }
+    unassigned = defaultdict(lambda: {"maintenance": 0.0, "litres": 0.0, "cars": set()})
+    for (bid, car, remark), m in machines.items():
+        if m.get("machine_group_id") not in crusher_groups:
+            continue
+        sites = owners.get((bid, car), set()) if car else set()
+        unit = units[next(iter(sites))] if len(sites) == 1 else unassigned[bid]
+        unit["maintenance"] += m["maintenance"]
+        unit["litres"] += m["litres"]
+        if m["maintenance"] or m["litres"]:
+            unit["cars"].add(car or remark)
+
+    result = defaultdict(list)
+    for unit in units.values():
+        t = scale[unit["id"]]
+        ok = t["days"] > 0 and t["scale_days"] / t["days"] >= MIN_SCALE_COVERAGE
+        result[unit["branch"]].append(
+            {
+                "id": unit["id"],
+                "name": unit["name"],
+                "tons": _r(t["tons"], 1),
+                "scale_ok": ok,
+                "machines": len(unit["cars"]),
+                "maintenance": _r(unit["maintenance"]),
+                "fuel_litres": _r(unit["litres"]),
+                "baht_per_ton": _per_ton(unit["maintenance"], t["tons"]) if ok else None,
+                "litres_per_ton": _per_ton(unit["litres"], t["tons"], 4) if ok else None,
+            }
+        )
+    for bid, unit in unassigned.items():
+        if bid in result and (unit["maintenance"] or unit["litres"]):
+            result[bid].append(
+                {
+                    "id": None,
+                    "name": UNASSIGNED_CRUSHER,
+                    "tons": None,
+                    "scale_ok": False,
+                    "machines": len(unit["cars"]),
+                    "maintenance": _r(unit["maintenance"]),
+                    "fuel_litres": _r(unit["litres"]),
+                    "baht_per_ton": None,
+                    "litres_per_ton": None,
+                }
+            )
+    return result
+
+
 def rank_machines(machines, sites, site_names):
     """อันดับเครื่องจักรต้นทุนสูง แยกโรงโม่ / เครื่องจักรอื่น (ไม่นับศูนย์ต้นทุน)
 
-    แต่ละกลุ่มมี 2 อันดับ: ตามยอดค่าซ่อม และตามบาท/ตัน (ค่าซ่อมของเครื่อง ÷ ตันผลิตของแห่ง)
+    มุมมองค่าซ่อมบำรุง: ตามยอดค่าซ่อม และตามบาท/ตัน (ค่าซ่อมของเครื่อง ÷ ตันผลิตของแห่ง)
+    มุมมองน้ำมัน: ตามลิตร และตามลิตร/ตัน (นับเฉพาะเครื่องที่เติมน้ำมัน)
     """
     groups = {g.id: g for g in MachineGroup.objects.all()}
     site_tons = {s["id"]: s["tons"] for s in sites}
     entries = [
         (key, m)
         for key, m in machines.items()
-        if key[1] and m["maintenance"] > 0  # key = (แห่ง, รถ, remark) / รถ None = ศูนย์ต้นทุน
+        # key = (แห่ง, รถ, remark) / รถ None = ศูนย์ต้นทุน
+        if key[1] and (m["maintenance"] > 0 or m["litres"] > 0)
     ]
     cars = BaseCar.objects.in_bulk([key[1] for key, _ in entries])
     rows = {"crusher": [], "other": []}
@@ -176,20 +280,30 @@ def rank_machines(machines, sites, site_names):
             "fuel": _r(m["fuel"]),
             "fuel_litres": _r(m["litres"]),
             "baht_per_ton": _per_ton(m["maintenance"], site_tons.get(bid)),
+            "litres_per_ton": _per_ton(m["litres"], site_tons.get(bid), 4),
         }
         rows["crusher" if group and group.code in CRUSHER_GROUPS else "other"].append(row)
 
-    def per_ton(row):
-        return (row["baht_per_ton"] is not None, row["baht_per_ton"] or 0, row["maintenance"])
+    def ranked(items, value, ratio):
+        items = [r for r in items if r[value] > 0]
+        by_ratio = sorted(
+            items, key=lambda r: (r[ratio] is not None, r[ratio] or 0, r[value]), reverse=True
+        )
+        return sorted(items, key=lambda r: -r[value])[:TOP_MACHINES], by_ratio[:TOP_MACHINES], items
 
-    return {
-        group: {
-            "amount": sorted(items, key=lambda r: -r["maintenance"])[:TOP_MACHINES],
-            "per_ton": sorted(items, key=per_ton, reverse=True)[:TOP_MACHINES],
-            "count": len(items),
+    result = {}
+    for group, items in rows.items():
+        amount, per_ton, repaired = ranked(items, "maintenance", "baht_per_ton")
+        litres, litres_per_ton, fuelled = ranked(items, "fuel_litres", "litres_per_ton")
+        result[group] = {
+            "amount": amount,
+            "per_ton": per_ton,
+            "count": len(repaired),
+            "litres": litres,
+            "litres_per_ton": litres_per_ton,
+            "fuel_count": len(fuelled),
         }
-        for group, items in rows.items()
-    }
+    return result
 
 
 def build_machine_maintenance(
@@ -246,6 +360,8 @@ def build_machine_maintenance(
     site_kinds = defaultdict(lambda: dict.fromkeys(KINDS, 0.0))
     site_litres = defaultdict(float)
     site_month_maint = defaultdict(lambda: defaultdict(float))
+    site_month_litres = defaultdict(lambda: defaultdict(float))
+    site_month_fuel = defaultdict(lambda: defaultdict(float))
     site_cars = defaultdict(set)
     trend = {m: dict.fromkeys(KINDS, 0.0) for m in months}
     machines = defaultdict(lambda: {"maintenance": 0.0, "fuel": 0.0, "litres": 0.0})
@@ -260,6 +376,8 @@ def build_machine_maintenance(
         machine["machine_group_id"] = row["machine_group_id"]
         if kind == FUEL:
             site_litres[bid] += float(row["litres"] or 0)
+            site_month_litres[bid][month] += float(row["litres"] or 0)
+            site_month_fuel[bid][month] += amount
             machine["fuel"] += amount
             machine["litres"] += float(row["litres"] or 0)
         elif kind in MAINTENANCE_KINDS:
@@ -268,6 +386,7 @@ def build_machine_maintenance(
         if row["car_id"]:
             site_cars[bid].add(row["car_id"])
 
+    crushers = crusher_breakdown([b.id for b in branches], machines, start, end) if months else {}
     sites = []
     for branch in branches:
         kinds = {k: _r(v) for k, v in site_kinds[branch.id].items()}
@@ -288,6 +407,9 @@ def build_machine_maintenance(
                 "tons": _r(site_tons, 1),
                 "ton_source": "sell" if branch.business == BusinessGroup.PORT else "mill",
                 "baht_per_ton": _per_ton(maintenance, site_tons),
+                "litres_per_ton": _per_ton(site_litres[branch.id], site_tons, 4),
+                # ค่าซ่อมเครื่องกลุ่มโรงโม่แยกตามโรงโม่ที่ผูกไว้ (ดู crusher_breakdown)
+                "crushers": crushers.get(branch.id, []),
                 # เหมืองย่อยที่รวมอยู่ในแห่งนี้ (ตันเป็นส่วนหนึ่งของ tons ค่าซ่อมแยกไม่ได้)
                 "sub_sites": [
                     {
@@ -308,6 +430,11 @@ def build_machine_maintenance(
                         "tons": _r(tons.get(branch.id, {}).get(m), 1),
                         "baht_per_ton": _per_ton(
                             site_month_maint[branch.id][m], tons.get(branch.id, {}).get(m)
+                        ),
+                        "fuel": _r(site_month_fuel[branch.id][m]),
+                        "fuel_litres": _r(site_month_litres[branch.id][m]),
+                        "litres_per_ton": _per_ton(
+                            site_month_litres[branch.id][m], tons.get(branch.id, {}).get(m), 4
                         ),
                     }
                     for m in months
@@ -334,6 +461,10 @@ def build_machine_maintenance(
                 "baht_per_ton": _per_ton(
                     sum(s["maintenance"] for s in with_tons), sum(s["tons"] for s in with_tons)
                 ),
+                "fuel_litres": _r(sum(s["fuel_litres"] for s in group)),
+                "litres_per_ton": _per_ton(
+                    sum(s["fuel_litres"] for s in with_tons), sum(s["tons"] for s in with_tons), 4
+                ),
             }
         )
 
@@ -344,6 +475,7 @@ def build_machine_maintenance(
     # บาท/ตันรวมนับเฉพาะแห่งที่คิดบาท/ตันได้ ส่วนตันรวมแสดงทุกแห่ง (ให้ตรงกับผลรวมของคอลัมน์)
     rated = [s for s in sites if s["baht_per_ton"] is not None]
     rated_tons = sum(s["tons"] for s in rated)
+    fuelled = [s for s in sites if s["litres_per_ton"] is not None]
     synced = last_synced_at()
     latest = (
         SummaryIssue.objects.filter(branch_company_id__in=company_ids)
@@ -377,6 +509,9 @@ def build_machine_maintenance(
             "fuel_litres": _r(sum(s["fuel_litres"] for s in sites)),
             "tons": _r(sum(s["tons"] for s in sites), 1),
             "baht_per_ton": _per_ton(sum(s["maintenance"] for s in rated), rated_tons),
+            "litres_per_ton": _per_ton(
+                sum(s["fuel_litres"] for s in fuelled), sum(s["tons"] for s in fuelled), 4
+            ),
         },
         "businesses": businesses,
         "sites": sites,

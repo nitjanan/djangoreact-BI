@@ -363,7 +363,7 @@ class MachineMaintenanceRegistryLinesView(APIView):
 
 
 class MachineReportView(APIView):
-    """รายงานเครื่องจักร: บรรทัดใบเบิกของเครื่องเดียวย้อนหลัง 12 เดือน"""
+    """รายงานเครื่องจักร: บรรทัดใบเบิกของเครื่องเดียว 12 เดือนย้อนหลัง หรือช่วง start–end ที่เลือก"""
 
     @extend_schema(parameters=[s.MachineReportQuerySerializer], responses=OpenApiTypes.OBJECT)
     def get(self, request):
@@ -372,7 +372,12 @@ class MachineReportView(APIView):
         params = query.validated_data
         try:
             data = build_machine_report(
-                request.user, params["site"], params["car"], params["remark"], params["end"]
+                request.user,
+                params["site"],
+                params["car"],
+                params["remark"],
+                params["end"],
+                start_month=params["start"],
             )
         except CompanyAccessDenied as exc:
             raise PermissionDenied("คุณไม่มีสิทธิ์ดูข้อมูลของบริษัทนี้") from exc

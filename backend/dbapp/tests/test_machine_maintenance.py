@@ -13,8 +13,11 @@ from dbapp.models import (
     BaseCarType,
     IssueLine,
     MachineGroup,
+    ProductionMachineMap,
+    ProductionSite,
     SummaryCarDep,
     SummaryIssue,
+    SummaryProduction,
     SummaryProductionWork,
     SummaryTonnage,
     SummaryTruckTonnage,
@@ -184,6 +187,23 @@ def test_sites_kinds_and_baht_per_ton_by_business(setup):
     assert other["count"] == 2
     assert [g["code"] for g in data["machine_groups"]] == ["CRP", "TRK"]  # ตามลำดับกลุ่ม
 
+    # มุมมองน้ำมัน: ลิตร/ตัน ของแห่ง รายเดือน กลุ่ม รวม และอันดับเครื่อง (รถที่มีแต่น้ำมันก็ติดอันดับ)
+    assert s1["litres_per_ton"] == 1.0  # 150 ลิตร / 150 ตัน
+    assert [(m["fuel"], m["fuel_litres"], m["litres_per_ton"]) for m in s1["monthly"]] == [
+        (0, 0, None),
+        (5000, 150, 3.0),  # 150 ลิตร / 50 ตันของ ก.พ.
+        (0, 0, None),
+    ]
+    stone = next(b for b in data["businesses"] if b["code"] == "stone")
+    assert (stone["fuel_litres"], stone["litres_per_ton"]) == (150, 1.0)
+    assert data["totals"]["litres_per_ton"] == 1.0  # นับเฉพาะแห่งที่มีทั้งลิตรและตัน
+    assert [(t["site_code"], t["fuel_litres"], t["litres_per_ton"]) for t in other["litres"]] == [
+        ("S1", 150, 1.0)
+    ]
+    assert other["litres_per_ton"] == other["litres"]
+    assert other["fuel_count"] == 1
+    assert top["crusher"]["litres"] == []
+
 
 def test_machine_group_and_month_filters(setup):
     companies, cars, user = setup
@@ -290,7 +310,19 @@ def test_machines_report_and_materials(setup):
     # ทะเบียน 2 เครื่อง (รวมเครื่องที่ยังไม่มีรายการเบิก)
     BaseCar.objects.create(id=3, code="SM2", name="Jaw#2", machine_group_id=group_id("CRP"))
     data = build_mm_machines(user, "ALL", 2026, today=TODAY)
-    assert {"site_id": "01", "machine_group_id": group_id("CRP"), "count": 2} in data["fleet"]
+    fleet = {"site_id": "01", "machine_group_id": group_id("CRP"), "count": 2, "rented": 0}
+    assert fleet in data["fleet"]
+    # เครื่องเช่า (ตามต้นแบบ): กลุ่ม CTR/CRR หรือรหัสขึ้นต้น R- / ชื่อมี "เช่า" หรือ RENT
+    BaseCar.objects.create(id=4, code="R-WA320", name="WA320", machine_group_id=group_id("CRP"))
+    BaseCar.objects.create(id=5, code="BH9", name="แบ็คโฮเช่า", machine_group_id=group_id("CRP"))
+    BaseCar.objects.create(id=6, code="X1", name="Jaw เช่า", machine_group_id=group_id("CRR"))
+    for ext_id in (4, 5, 6):
+        SummaryCarDep.objects.create(ext_id=ext_id, branch_company=s1, car_dep_id=5)
+    data = build_mm_machines(user, "ALL", 2026, today=TODAY)
+    fleet = {(f["site_id"], f["machine_group_id"]): f for f in data["fleet"]}
+    assert fleet[("01", group_id("CRP"))]["count"] == 4
+    assert fleet[("01", group_id("CRP"))]["rented"] == 2
+    assert fleet[("01", group_id("CRR"))]["rented"] == 1
 
     line(s1, date(2025, 4, 2), "parts", 99, "TR-1", car=cars["jaw"])  # เกิน 12 เดือน
     line(s1, date(2025, 5, 2), "parts", 100, "TR-1", car=cars["jaw"])
@@ -306,6 +338,18 @@ def test_machines_report_and_materials(setup):
     assert report["car"]["machine_group"] == "โรงโม่"
     centre = build_machine_report(user, "01", remark="โรงซ่อม", end_month="2026-04")
     assert [r["amount"] for r in centre["lines"]] == [7.0]
+    # เลือกช่วงเอง: เดือนเริ่ม–เดือนสิ้นสุด (เกิน 12 เดือนตัดเหลือ 12 เดือนท้าย, กลับด้านได้)
+    picked = build_machine_report(
+        user, "01", car_id=1, start_month="2026-02", end_month="2026-04"
+    )
+    assert picked["months"] == ["2026-02", "2026-03", "2026-04"]
+    assert [r["amount"] for r in picked["lines"]] == [200.0]
+    single = build_machine_report(user, "01", car_id=1, start_month="2026-04", end_month="2026-04")
+    assert single["months"] == ["2026-04"]
+    swapped = build_machine_report(user, "01", car_id=1, start_month="2026-04", end_month="2026-02")
+    assert swapped["months"] == ["2026-02", "2026-03", "2026-04"]
+    wide = build_machine_report(user, "01", car_id=1, start_month="2024-01", end_month="2026-04")
+    assert wide["months"][0] == "2025-05" and len(wide["months"]) == 12
     with pytest.raises(CompanyAccessDenied):
         build_machine_report(user, "06", car_id=1)  # R1 ไม่มีสิทธิ์
 
@@ -472,6 +516,11 @@ def test_detail_apis(setup):
     line(companies["S1"], date(2026, 2, 1), "parts", 100, "TR-A", car=cars["jaw"])
     res = client.get("/api/machine-maintenance/machine-report/", {"site": "01", "car": 1})
     assert res.status_code == 200 and len(res.json()["lines"]) == 1
+    res = client.get(
+        "/api/machine-maintenance/machine-report/",
+        {"site": "01", "car": 1, "start": "2026-01", "end": "2026-03"},
+    )
+    assert res.json()["months"] == ["2026-01", "2026-02", "2026-03"]
     assert client.get("/api/machine-maintenance/machine-report/", {"site": "01"}).status_code == 400
     res = client.get("/api/machine-maintenance/machine-report/", {"site": "06", "car": 1})
     assert res.status_code == 403
@@ -651,3 +700,72 @@ def test_cost_centre_keyword_rules_after_explicit_remark_map(setup):
         return obj.machine_group.code if obj.machine_group else None
 
     assert [code(o) for o in (built, mapped, unknown, built_line)] == ["FAC", "PMP", None, "FAC"]
+
+
+def produce(site, day, tons, pid=iter(range(1, 10000))):
+    SummaryProduction.objects.create(
+        id=next(pid), site=site, line=1, production_date=day, summary_date=day.replace(day=1),
+        year=day.year, month=day.month, scale_tons=tons,
+    )  # fmt: skip
+
+
+def test_crusher_breakdown_uses_mapped_machines_and_crusher_scale(setup):
+    """บาท/ตันรายโรงโม่ (ตาม Mockup): ค่าซ่อมเครื่องกลุ่มโรงโม่ที่ผูกกับโรงโม่ ÷ ตันตาชั่งโรงโม่นั้น"""
+    companies, cars, user = setup
+    s1 = companies["S1"]
+    WeightCompanyMap.objects.create(company_code="SLC", branch_company=s1)
+    tons("SLC", 1, SummaryTonnage.MILL, 1000)
+    jaw2 = BaseCar.objects.create(id=7, code="SM2", name="Jaw#2", machine_group_id=group_id("CRP"))
+    cone = BaseCar.objects.create(id=8, code="SM3", name="Cone", machine_group_id=group_id("CRP"))
+    shared = BaseCar.objects.create(id=9, code="SM9", name="Belt", machine_group_id=group_id("CRP"))
+    dep = {
+        car.id: SummaryCarDep.objects.create(ext_id=car.id, branch_company=s1, car_dep_id=5)
+        for car in (cars["jaw"], jaw2, cone, shared)
+    }
+    # โรงโม่ 1: ผูกตัวโรงโม่ = Jaw#1 / โรงโม่ 2: ผูกผ่านประเภทเครื่องจักร = Jaw#2
+    # Belt ผูกทั้ง 2 โรง = แยกไม่ได้ / Cone ไม่ได้ผูก
+    m1 = ProductionSite.objects.create(
+        site_id="009PL", name="โรงโม่ 1 SLC", branch_company=s1, company_car=dep[1]
+    )
+    m2 = ProductionSite.objects.create(site_id="010PL", name="โรงโม่ 2 SLC", branch_company=s1)
+    ProductionMachineMap.objects.create(site=m2, machine_type_id=1, company_car=dep[7])
+    ProductionMachineMap.objects.create(site=m1, machine_type_id=2, company_car=dep[9])
+    ProductionMachineMap.objects.create(site=m2, machine_type_id=2, company_car=dep[9])
+    for day in range(1, 6):
+        produce(m1, date(2026, 1, day), 100)  # 500 ตัน ครบทุกวัน
+        produce(m2, date(2026, 1, day), 40 if day > 1 else None)  # ตาชั่ง 4/5 วัน = 80% พอดี
+    issue(s1, 1, "parts", 1000, car=cars["jaw"])
+    issue(s1, 1, "fuel", 50, car=cars["jaw"], litres=20)
+    issue(s1, 1, "parts", 320, car=jaw2)
+    issue(s1, 1, "parts", 70, car=cone)
+    issue(s1, 1, "parts", 30, car=shared)
+    issue(s1, 1, "parts", 999, car=cars["truck"])  # ไม่ใช่กลุ่มโรงโม่
+
+    data = build_machine_maintenance(user, "S1", 2026, today=TODAY, month_from=1, month_to=1)
+    crushers = {c["name"]: c for c in data["sites"][0]["crushers"]}
+    assert crushers["โรงโม่ 1 SLC"] == {
+        "id": "009PL", "name": "โรงโม่ 1 SLC", "tons": 500.0, "scale_ok": True,
+        "machines": 1, "maintenance": 1000.0, "fuel_litres": 20.0,
+        "baht_per_ton": 2.0, "litres_per_ton": 0.04,
+    }  # fmt: skip
+    assert crushers["โรงโม่ 2 SLC"]["tons"] == 160.0
+    assert crushers["โรงโม่ 2 SLC"]["baht_per_ton"] == 2.0
+    # ไม่ได้ผูก + ผูกหลายโรง = ไม่ระบุโรงโม่ ไม่มีตัน
+    assert crushers["ไม่ระบุโรงโม่"]["id"] is None
+    assert crushers["ไม่ระบุโรงโม่"]["machines"] == 2
+    assert crushers["ไม่ระบุโรงโม่"]["maintenance"] == 100.0
+    assert crushers["ไม่ระบุโรงโม่"]["baht_per_ton"] is None
+
+    # ตาชั่งไม่ครบ 80% ของวันผลิต = ไม่คิดบาท/ตัน (กติกาเดียวกับหน้าโรงโม่)
+    SummaryProduction.objects.filter(site=m2, production_date=date(2026, 1, 2)).update(
+        scale_tons=None
+    )
+    data = build_machine_maintenance(user, "S1", 2026, today=TODAY, month_from=1, month_to=1)
+    crushers = {c["name"]: c for c in data["sites"][0]["crushers"]}
+    assert crushers["โรงโม่ 2 SLC"]["scale_ok"] is False
+    assert crushers["โรงโม่ 2 SLC"]["baht_per_ton"] is None
+
+    # แห่งที่ไม่มีโรงโม่ผูกเครื่องเลย ไม่แยกรายโรงโม่
+    issue(companies["Y1"], 1, "parts", 10, car=cars["jaw"])
+    data = build_machine_maintenance(user, "Y1", 2026, today=TODAY, month_from=1, month_to=1)
+    assert data["sites"][0]["crushers"] == []

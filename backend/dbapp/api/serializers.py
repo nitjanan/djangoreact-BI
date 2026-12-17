@@ -960,6 +960,13 @@ class MachineReportQuerySerializer(serializers.Serializer):
         default=None,
         help_text="เดือนสุดท้ายของรายงาน YYYY-MM (ว่าง = เดือนล่าสุดที่มีข้อมูล)",
     )
+    start = serializers.RegexField(
+        r"^\d{4}-\d{2}$",
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="เดือนแรกของรายงาน YYYY-MM (ว่าง = 12 เดือนจนถึง end) ไม่เกิน 12 เดือน",
+    )
 
     def validate(self, attrs):
         if not attrs["car"] and not attrs["remark"]:

@@ -310,8 +310,8 @@ export function paginate(doc: Document) {
   sheets.forEach((sheet, i) => {
     const foot = doc.createElement('div')
     foot.className = 'pfoot'
+    // ช่องซ้ายเว้นว่าง ให้เลขหน้าชิดขวาเหมือนเดิม (justify-content: space-between)
     const a = doc.createElement('span')
-    a.textContent = 'Developed by Wacharobon Kamnoedkaew · Accounting Analyst'
     const b = doc.createElement('span')
     b.textContent = `หน้า ${i + 1} / ${sheets.length}`
     foot.append(a, b)

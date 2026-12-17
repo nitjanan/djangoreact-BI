@@ -90,7 +90,10 @@ export function ExecExport({
           className="bg-blue-600 font-semibold text-white shadow-sm hover:bg-blue-700 focus-visible:ring-blue-500/50"
         >
           <FileSpreadsheet className="size-4" aria-hidden />
-          ส่งออกรายงานผู้บริหาร
+          {/* จอไม่กว้างมาก: ตัดคำว่า "ส่งออก" (ไอคอนบอกแล้ว) ให้หัวหน้าอยู่แถวเดียว */}
+          <span>
+            <span className="max-2xl:sr-only">ส่งออก</span>รายงานผู้บริหาร
+          </span>
         </Button>
       </Dialog.Trigger>
       <Dialog.Portal>

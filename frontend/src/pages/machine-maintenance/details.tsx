@@ -1,13 +1,12 @@
 /** หน้าต่างรายละเอียดของ Machine Maintenance (เปิดเมื่อกดการ์ด/แห่ง/เครื่อง/กลุ่มสินค้า)
  *
- * การ์ดสรุป: แห่ง -> กลุ่มเครื่องจักร -> เครื่อง -> รายงานเครื่องจักร (12 เดือน x กลุ่มสินค้า)
+ * การ์ดสรุป: แห่ง -> กลุ่มเครื่องจักร -> เครื่อง -> รายงานเครื่องจักร (ช่วงรายงานไม่เกิน 12 เดือน x กลุ่มสินค้า)
  * กลุ่มสินค้า: ภาพรวมทุกแห่ง รายเดือน รายแห่ง และรายการสินค้าพร้อมราคาต่ำสุด–สูงสุด
  * เทียบกลุ่มเครื่องจักร: แห่ง -> เครื่องในกลุ่มนั้น -> รายงานเครื่องจักร
  */
 import { useMemo, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
-  ChevronLeft,
   ChevronRight,
   ExternalLink,
   FileSpreadsheet,
@@ -80,7 +79,8 @@ export type CardId =
 
 export type DetailView =
   | { type: "card"; card: CardId; site?: string; dep?: string }
-  | { type: "machine"; ref: MachineRef; end: string | null }
+  /** end/start = ช่วงรายงาน (null ทั้งคู่ = 12 เดือนล่าสุด) */
+  | { type: "machine"; ref: MachineRef; end: string | null; start?: string | null }
   | { type: "material"; group: string }
   | { type: "compare"; site: string; dep: number }
   | { type: "site"; site: string }
@@ -1609,6 +1609,127 @@ function shiftMonth(m: string, by: number) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
+const REPORT_MAX_MONTHS = 12;
+
+/**
+ * ตัวกรองช่วงรายงานเครื่องจักร: ปุ่มลัด (12 เดือนล่าสุด / ปีนี้ / ปีที่แล้ว) + เลือกปี + เลือกรายเดือน
+ * ปีปัจจุบันตัดถึงเดือนนี้ (ไม่แสดงเดือนที่ยังไม่ถึง) ช่วงรายเดือนยาวสูงสุด 12 เดือน
+ */
+function ReportRange({
+  months,
+  dataStart,
+  start,
+  end,
+  onChange,
+}: {
+  /** เดือนของรายงานที่แสดงอยู่ */
+  months: string[];
+  dataStart: string | null;
+  start: string | null;
+  end: string | null;
+  onChange: (range: { start: string | null; end: string | null }) => void;
+}) {
+  const now = shiftMonth(`${new Date().getFullYear()}-01`, new Date().getMonth());
+  const thisYear = Number(now.slice(0, 4));
+  const yearRange = (y: number) => ({
+    start: `${y}-01`,
+    end: y === thisYear ? now : `${y}-12`,
+  });
+  const presets = [
+    ["latest", "12 เดือนล่าสุด", { start: null, end: null }],
+    ["this", "ปีนี้", yearRange(thisYear)],
+    ["last", "ปีที่แล้ว", yearRange(thisYear - 1)],
+  ] as const;
+  const active = presets.find(([, , r]) => r.start === start && r.end === end)?.[0];
+
+  // อย่างน้อยถึงปีที่แล้ว (ปุ่มลัด "ปีที่แล้ว" ต้องเห็นปีในตัวเลือกด้วย แม้ข้อมูลเริ่มปีนี้)
+  const lastYearStart = `${thisYear - 1}-01`;
+  const firstMonth = dataStart && dataStart < lastYearStart ? dataStart : lastYearStart;
+  const firstYear = Number(firstMonth.slice(0, 4));
+  const years = Array.from({ length: thisYear - firstYear + 1 }, (_, i) => thisYear - i);
+  const pickedYear =
+    start && end && start.slice(0, 4) === end.slice(0, 4) &&
+    start === yearRange(Number(start.slice(0, 4))).start &&
+    end === yearRange(Number(start.slice(0, 4))).end
+      ? start.slice(0, 4)
+      : "";
+
+  // เดือนให้เลือก: ตั้งแต่ firstMonth ถึงเดือนนี้ ใหม่สุดอยู่บน
+  const monthOptions: string[] = [];
+  for (let m = now; m >= firstMonth; m = shiftMonth(m, -1)) monthOptions.push(m);
+  const from = months[0];
+  const to = months.at(-1)!;
+  // เลือกเดือนข้างหนึ่งแล้วกลับด้าน -> อีกข้างขยายเป็น 12 เดือน (ไม่เกินเดือนนี้)
+  // ช่วงเกิน 12 เดือน -> ตัดอีกข้างให้เหลือ 12 เดือน
+  const pickFrom = (m: string) => {
+    const max = shiftMonth(m, REPORT_MAX_MONTHS - 1);
+    let e = to < m ? max : to > max ? max : to;
+    if (e > now) e = now < m ? m : now;
+    onChange({ start: m, end: e });
+  };
+  const pickTo = (m: string) => {
+    const min = shiftMonth(m, -(REPORT_MAX_MONTHS - 1));
+    onChange({ start: from > m || from < min ? min : from, end: m });
+  };
+  const monthSelect = (value: string, onPick: (m: string) => void, label: string) => (
+    <Select value={value} onValueChange={onPick}>
+      <SelectTrigger size="sm" className="w-28 bg-card tabular-nums" aria-label={label}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {!monthOptions.includes(value) && (
+          <SelectItem value={value}>{monthYear(value)}</SelectItem>
+        )}
+        {monthOptions.map((m) => (
+          <SelectItem key={m} value={m}>
+            {monthYear(m)}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+
+  return (
+    <>
+      <div className="inline-flex rounded-lg border p-0.5" role="group" aria-label="ช่วงรายงาน">
+        {presets.map(([k, label, range]) => (
+          <button
+            key={k}
+            type="button"
+            aria-pressed={active === k}
+            className={cn(
+              "rounded-md px-3 py-1",
+              active === k && "bg-primary text-primary-foreground",
+            )}
+            onClick={() => onChange(range)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <Select
+        value={pickedYear}
+        onValueChange={(y) => onChange(yearRange(Number(y)))}
+      >
+        <SelectTrigger size="sm" className="w-28 bg-card" aria-label="เลือกปี">
+          <SelectValue placeholder="เลือกปี" />
+        </SelectTrigger>
+        <SelectContent>
+          {years.map((y) => (
+            <SelectItem key={y} value={String(y)}>
+              ปี {y + 543}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <span className="text-muted-foreground">เดือน</span>
+      {monthSelect(from, pickFrom, "เดือนเริ่ม")}
+      <span className="text-muted-foreground">–</span>
+      {monthSelect(to, pickTo, "เดือนสิ้นสุด")}
+    </>
+  );
+}
+
 function MachineReportPanel({
   view,
   nav,
@@ -1616,7 +1737,7 @@ function MachineReportPanel({
   view: Extract<DetailView, { type: "machine" }>;
   nav: Nav;
 }) {
-  const { data, isLoading, error } = useMachineReport(view.ref, view.end);
+  const { data, isLoading, error } = useMachineReport(view.ref, view.end, view.start ?? null);
   const [measure, setMeasure] = useState<"amount" | "qty">("amount");
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [cell, setCell] = useState<{ id: string; month: string } | null>(null);
@@ -1723,7 +1844,6 @@ function MachineReportPanel({
   const title = data.car
     ? `${data.car.code ? `${data.car.code} · ` : ""}${data.car.name}`
     : data.remark;
-  const end = data.months.at(-1)!;
 
   return (
     <>
@@ -1739,25 +1859,13 @@ function MachineReportPanel({
         }
       >
         <div className="flex flex-wrap items-center gap-2 pt-1 text-sm">
-          <Button
-            variant="outline"
-            size="icon-sm"
-            aria-label="เลื่อนย้อนหลัง 1 เดือน"
-            onClick={() => nav.replace({ ...view, end: shiftMonth(end, -1) })}
-          >
-            <ChevronLeft className="size-4" />
-          </Button>
-          <span className="tabular-nums">
-            ช่วงรายงาน {monthYear(data.months[0])} – {monthYear(end)}
-          </span>
-          <Button
-            variant="outline"
-            size="icon-sm"
-            aria-label="เลื่อนไป 1 เดือน"
-            onClick={() => nav.replace({ ...view, end: shiftMonth(end, 1) })}
-          >
-            <ChevronRight className="size-4" />
-          </Button>
+          <ReportRange
+            months={data.months}
+            dataStart={data.data_start}
+            start={view.start ?? null}
+            end={view.end}
+            onChange={(range) => nav.replace({ ...view, ...range })}
+          />
           {data.car && (
             <Link
               to={carHistoryPath(data.car.id, data.site.id)}
@@ -2659,8 +2767,11 @@ export function SiteTrend({
   description,
   color,
   actions,
+  fuel = false,
 }: {
   site: Pick<MmSite, "name" | "business" | "ton_source" | "monthly">;
+  /** มุมมองน้ำมัน: แท่ง = ลิตร เส้น = ลิตร/ตัน */
+  fuel?: boolean;
   /** ความสูงกราฟ (ให้เท่ากับกราฟที่วางคู่กัน) */
   height?: number;
   onClose?: () => void;
@@ -2672,10 +2783,11 @@ export function SiteTrend({
   actions?: ReactNode;
 }) {
   const months = site.monthly;
+  const ratio = fuel ? "ลิตร/ตัน" : "บาท/ตัน";
   return (
     <ChartCard
       title={title ?? `${site.name} · รายเดือน`}
-      unit="ล้านบาท / บาทต่อตัน"
+      unit={fuel ? "ลิตร / ลิตรต่อตัน" : "ล้านบาท / บาทต่อตัน"}
       description={
         description ??
         `เทียบกับตัวเอง · ตันจาก${site.ton_source === "sell" ? "ตาชั่งขาย" : "ตาชั่งผลิต"}`
@@ -2692,24 +2804,44 @@ export function SiteTrend({
           </button>
         ))
       }
-      rows={[
-        ["เดือน", "ค่าซ่อมบำรุง (บาท)", "ตัน", "บาท/ตัน"],
-        ...months.map((m) => [m.month, m.maintenance, m.tons, m.baht_per_ton]),
-      ]}
+      rows={
+        fuel
+          ? [
+              ["เดือน", "น้ำมัน (บาท)", "น้ำมัน (ลิตร)", "ตัน", "ลิตร/ตัน"],
+              ...months.map((m) => [
+                m.month,
+                m.fuel,
+                m.fuel_litres,
+                m.tons,
+                m.litres_per_ton,
+              ]),
+            ]
+          : [
+              ["เดือน", "ค่าซ่อมบำรุง (บาท)", "ตัน", "บาท/ตัน"],
+              ...months.map((m) => [m.month, m.maintenance, m.tons, m.baht_per_ton]),
+            ]
+      }
     >
       <Chart
+        key={ratio}
         type="line"
         height={height}
         series={[
+          fuel
+            ? {
+                name: "น้ำมัน (ลิตร)",
+                type: "column",
+                data: months.map((m) => m.fuel_litres),
+              }
+            : {
+                name: "ค่าซ่อมบำรุง (ล้านบาท)",
+                type: "column",
+                data: months.map((m) => m.maintenance / 1_000_000),
+              },
           {
-            name: "ค่าซ่อมบำรุง (ล้านบาท)",
-            type: "column",
-            data: months.map((m) => m.maintenance / 1_000_000),
-          },
-          {
-            name: "บาท/ตัน",
+            name: ratio,
             type: "line",
-            data: months.map((m) => m.baht_per_ton),
+            data: months.map((m) => (fuel ? m.litres_per_ton : m.baht_per_ton)),
           },
         ]}
         options={baseOptions({
@@ -2719,14 +2851,14 @@ export function SiteTrend({
           yaxis: [
             {
               min: 0,
-              labels: { formatter: (v: number) => num(v, 1) },
-              title: { text: "ล้านบาท" },
+              labels: { formatter: (v: number) => num(v, fuel ? 0 : 1) },
+              title: { text: fuel ? "ลิตร" : "ล้านบาท" },
             },
             {
               opposite: true,
               min: 0,
-              labels: { formatter: (v: number) => num(v, 0) },
-              title: { text: "บาท/ตัน" },
+              labels: { formatter: (v: number) => num(v, fuel ? 2 : 0) },
+              title: { text: ratio },
             },
           ],
           tooltip: {

@@ -56,8 +56,7 @@ export function MachineGroupCompare({
   if (!machines) return <Skeleton className="h-72 w-full rounded-xl" />;
 
   const fleetOf = (site: string, dep: number) =>
-    machines.fleet.find((f) => f.site_id === site && f.machine_group_id === dep)
-      ?.count ?? 0;
+    machines.fleet.find((f) => f.site_id === site && f.machine_group_id === dep);
   const depSize = new Map<number, number>();
   for (const f of machines.fleet) {
     if (f.machine_group_id)
@@ -90,7 +89,16 @@ export function MachineGroupCompare({
         ? m.fuel_litres > 0
         : MAINTENANCE_KINDS.some((k) => (m.amounts[k] ?? 0) > 0),
     ).length;
-    return { site: s, n: fleetOf(s.id, dep), used, amount, litres };
+    const fleet = fleetOf(s.id, dep);
+    return {
+      site: s,
+      n: fleet?.count ?? 0,
+      // เครื่องเช่าในจำนวนเครื่อง (ตาม Mockup แสดง "(เช่า n)")
+      rented: fleet?.rented ?? 0,
+      used,
+      amount,
+      litres,
+    };
   });
   const value = (r: (typeof rows)[number]) => (fuel ? r.litres : r.amount);
   const per = (r: (typeof rows)[number]) => (r.n ? value(r) / r.n : 0);
@@ -98,24 +106,27 @@ export function MachineGroupCompare({
   const total = rows.reduce(
     (t, r) => ({
       n: t.n + r.n,
+      rented: t.rented + r.rented,
       used: t.used + r.used,
       amount: t.amount + r.amount,
       litres: t.litres + r.litres,
     }),
-    { n: 0, used: 0, amount: 0, litres: 0 },
+    { n: 0, rented: 0, used: 0, amount: 0, litres: 0 },
   );
   const head = fuel
     ? ["จำนวนเครื่อง", "เติมน้ำมัน", "ลิตร", "บาท", "ลิตร/เครื่อง", "บาท/ลิตร"]
     : ["จำนวนเครื่อง", "มีค่าซ่อม", "ยอดรวม (บาท)", "เฉลี่ยต่อเครื่อง (บาท)"];
   const cells = (r: {
     n: number;
+    rented: number;
     used: number;
     amount: number;
     litres: number;
-  }) =>
-    fuel
+  }) => {
+    const count = `${num(r.n, 0)}${r.rented ? ` (เช่า ${num(r.rented, 0)})` : ""}`;
+    return fuel
       ? [
-          num(r.n, 0),
+          count,
           num(r.used, 0),
           num(r.litres, 2),
           num(r.amount, 2),
@@ -123,11 +134,12 @@ export function MachineGroupCompare({
           r.litres ? num(r.amount / r.litres, 2) : "—",
         ]
       : [
-          num(r.n, 0),
+          count,
           num(r.used, 0),
           num(r.amount, 2),
           r.n ? num(r.amount / r.n, 2) : "—",
         ];
+  };
   const depLabel = options.find((d) => d.id === dep)?.name ?? "";
 
   return (
@@ -154,10 +166,11 @@ export function MachineGroupCompare({
           </select>
         }
         rows={[
-          ["แห่ง", ...head],
+          ["แห่ง", head[0], "เครื่องเช่า", ...head.slice(1)],
           ...rows.map((r) => [
             r.site.name,
             r.n,
+            r.rented,
             r.used,
             ...(fuel
               ? [

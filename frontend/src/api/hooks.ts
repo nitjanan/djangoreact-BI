@@ -251,6 +251,23 @@ export type MmMonth = {
   maintenance: number
   tons: number
   baht_per_ton: number | null
+  /** น้ำมันเชื้อเพลิง (บาท / ลิตร) และลิตร/ตันของเดือน */
+  fuel: number
+  fuel_litres: number
+  litres_per_ton: number | null
+}
+/** โรงโม่ของ webweight ในแห่งหนึ่ง (id null = "ไม่ระบุโรงโม่": เครื่องที่ไม่ได้ผูก หรือผูกหลายโรง) */
+export type MmCrusher = {
+  id: string | null
+  name: string
+  tons: number | null
+  /** ตาชั่งมีข้อมูลครบพอ (อย่างน้อย 80% ของวันผลิต) จึงคิดต่อตันได้ */
+  scale_ok: boolean
+  machines: number
+  maintenance: number
+  fuel_litres: number
+  baht_per_ton: number | null
+  litres_per_ton: number | null
 }
 export type MmSite = {
   id: string
@@ -267,6 +284,10 @@ export type MmSite = {
   ton_source: 'mill' | 'sell'
   /** null = ไม่มียอดผลิต หรือไม่มียอดเบิก */
   baht_per_ton: number | null
+  /** ลิตรน้ำมันเชื้อเพลิง ÷ ตัน (null = ไม่มียอดผลิต หรือไม่ได้เติมน้ำมัน) */
+  litres_per_ton: number | null
+  /** ค่าซ่อมเครื่องกลุ่มโรงโม่แยกตามโรงโม่ที่ผูกไว้ (ว่าง = แห่งนี้ยังไม่ได้ผูกเครื่องกับโรงโม่) */
+  crushers: MmCrusher[]
   /** เหมืองย่อยที่ข้อมูลรวมอยู่ในแห่งนี้ (เช่น เสี่ยอ้อในทุ่งใหญ่) แยกได้แค่ตัน */
   sub_sites: {
     name: string
@@ -286,6 +307,8 @@ export type MmBusiness = {
   maintenance: number
   tons: number
   baht_per_ton: number | null
+  fuel_litres: number
+  litres_per_ton: number | null
 }
 /** กลุ่มเครื่องจักร (ตาม Mockup Machine Maintenance) เรียงตามลำดับของกลุ่ม */
 export type MachineGroupOption = { id: number; code: string; name: string; color: string }
@@ -306,9 +329,19 @@ export type MmMachine = {
   fuel_litres: number
   /** ค่าซ่อมของเครื่อง ÷ ตันผลิตของแห่ง (null = แห่งไม่มียอดผลิต) */
   baht_per_ton: number | null
+  /** ลิตรของเครื่อง ÷ ตันผลิตของแห่ง */
+  litres_per_ton: number | null
 }
-/** อันดับเครื่องจักรต้นทุนสูงของกลุ่มหนึ่ง (ไม่นับศูนย์ต้นทุน) */
-export type MmRanking = { amount: MmMachine[]; per_ton: MmMachine[]; count: number }
+/** อันดับเครื่องจักรต้นทุนสูงของกลุ่มหนึ่ง (ไม่นับศูนย์ต้นทุน)
+ * amount/per_ton = มุมมองค่าซ่อมบำรุง, litres/litres_per_ton = มุมมองน้ำมัน (เฉพาะเครื่องที่เติมน้ำมัน) */
+export type MmRanking = {
+  amount: MmMachine[]
+  per_ton: MmMachine[]
+  count: number
+  litres: MmMachine[]
+  litres_per_ton: MmMachine[]
+  fuel_count: number
+}
 export type MachineMaintenance = {
   year: number
   years: number[]
@@ -329,6 +362,7 @@ export type MachineMaintenance = {
     fuel_litres: number
     tons: number
     baht_per_ton: number | null
+    litres_per_ton: number | null
   }
   businesses: MmBusiness[]
   sites: MmSite[]
@@ -385,7 +419,8 @@ export type MmMachineRow = {
 export type MmMachines = {
   machines: MmMachineRow[]
   /** ทะเบียนเครื่องต่อแห่ง/กลุ่มเครื่องจักร */
-  fleet: { site_id: string; machine_group_id: number | null; count: number }[]
+  /** count = ทะเบียนเครื่องทั้งหมด, rented = เครื่องเช่าในจำนวนนั้น */
+  fleet: { site_id: string; machine_group_id: number | null; count: number; rented: number }[]
   machine_groups: MachineGroupOption[]
 }
 
@@ -596,9 +631,14 @@ export type MachineMoves = {
 
 export type MachineRef = { site: string; car: number | null; remark: string }
 
-export function useMachineReport(ref: MachineRef | null, end: string | null) {
+/** end = เดือนสุดท้าย (null = เดือนล่าสุดที่มีข้อมูล), start = เดือนแรก (null = 12 เดือนจนถึง end) */
+export function useMachineReport(
+  ref: MachineRef | null,
+  end: string | null,
+  start: string | null = null,
+) {
   return useQuery({
-    queryKey: ['machine-report', ref?.site, ref?.car, ref?.remark, end] as const,
+    queryKey: ['machine-report', ref?.site, ref?.car, ref?.remark, end, start] as const,
     queryFn: async () =>
       (await unwrap(
         api.GET('/api/machine-maintenance/machine-report/', {
@@ -608,6 +648,7 @@ export function useMachineReport(ref: MachineRef | null, end: string | null) {
               car: ref!.car,
               ...(ref!.car ? {} : { remark: ref!.remark }),
               end,
+              start,
             },
           },
         }),

@@ -1,5 +1,19 @@
-import { useMemo, useState } from "react";
-import { ExternalLink, Filter, Info } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  Boxes,
+  LayoutGrid,
+  Building2,
+  ExternalLink,
+  Filter,
+  Fuel,
+  FunnelX,
+  Info,
+  Minimize2,
+  Presentation,
+  TrendingUp,
+  Truck,
+  Wrench,
+} from "lucide-react";
 import Chart from "react-apexcharts";
 import { Link } from "react-router";
 
@@ -10,6 +24,10 @@ import {
   type IssueKindCode,
   type MachineMaintenance,
   type MmMachine,
+  type MmMachines,
+  type MmCrusher,
+  type MmRanking,
+  type MmSite,
 } from "@/api/hooks";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -21,6 +39,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCurrentUser } from "@/layout/RequireAuth";
 import { carHistoryPath } from "@/lib/car-path";
 import { useDashboardParams } from "@/lib/dashboard-params";
@@ -59,6 +78,13 @@ export default function MachineMaintenancePage() {
   const [groupId, setGroupId] = useState<number | null>(null);
   const [carType, setCarType] = useState<number | null>(null);
   const [kind, setKind] = useState<string>(ALL_KINDS);
+  // มุมมองน้ำมัน (ตาม Mockup): เลือกหมวดน้ำมันเชื้อเพลิง = ทั้งหน้าคิดเป็นลิตร และลิตร/ตัน
+  const fuel = kind === "fuel";
+  const presenting = usePresentation();
+  const [tab, setTab] = useState<TabId>("all");
+  // มุมมองน้ำมันไม่มีแท็บกลุ่มสินค้า: กลับไปแท็บทั้งหมด
+  const activeTab: TabId = fuel && tab === "materials" ? "all" : tab;
+  const tabs = pageTabs(fuel);
   const { data, isLoading, error } = useMachineMaintenance(
     params.company,
     params.year ?? null,
@@ -107,43 +133,21 @@ export default function MachineMaintenancePage() {
       <header className="grid gap-3">
         {/* แผงหัวสีเข้ม: ชื่อหน้า ตัวกรอง และยอดสรุป อยู่ในแผงเดียว */}
         <div className="grid gap-4 rounded-2xl bg-plate p-4 text-white md:p-5">
-          <div>
-            <p className="text-sm text-plate-muted">
-              ค่าซ่อมบำรุงเครื่องจักร แยกตามสถานประกอบการและเครื่องจักรรายตัว
-            </p>
-            <h1 className="font-heading text-3xl font-semibold tracking-tight">
-              Machine Maintenance
-            </h1>
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-3 py-2 text-foreground">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-              <span className="rounded-lg bg-primary/10 px-2.5 py-1 font-semibold text-primary">
-                {isAll
-                  ? `ทั้งหมด${data ? ` · ${data.sites.length} แห่ง` : ""}`
-                  : (company?.name ?? params.company)}
-              </span>
-              {data && (
-                <span className="text-muted-foreground">
-                  {periodSummary(data)}
-                </span>
-              )}
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div className="min-w-64 flex-1 basis-64">
+              <p className="text-sm text-plate-muted">
+                ค่าซ่อมบำรุงเครื่องจักร แยกตามสถานประกอบการและเครื่องจักรรายตัว
+              </p>
+              <h1 className="font-heading text-3xl font-semibold tracking-tight whitespace-nowrap">
+                Machine Maintenance
+              </h1>
             </div>
-            {data && (
-              <div className="flex flex-wrap items-center gap-2">
-                <Filters
-                  data={data}
-                  groupId={groupId}
-                  onGroupId={(v) => {
-                    // ประเภทย่อยเป็นชั้นที่ 2 ของกลุ่ม เปลี่ยนกลุ่มแล้วเริ่มเลือกประเภทย่อยใหม่
-                    setGroupId(v);
-                    setCarType(null);
-                  }}
-                  carType={carType}
-                  onCarType={setCarType}
-                  kind={kind}
-                  onKind={setKind}
-                />
-                <PeriodPicker data={data} onChange={params.selectPeriod} />
+            <div className="flex flex-wrap items-center gap-2">
+              <ViewTabs
+                fuel={fuel}
+                onChange={(f) => setKind(f ? "fuel" : ALL_KINDS)}
+              />
+              {data && (
                 <ExecExport
                   company={params.company}
                   data={data}
@@ -159,8 +163,20 @@ export default function MachineMaintenancePage() {
                       : "ทุกประเภทย่อย",
                   ].join(" · ")}
                 />
-              </div>
-            )}
+              )}
+              {!presenting.on && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="border-white/30 bg-transparent text-white hover:bg-white/10 hover:text-white"
+                  onClick={presenting.start}
+                  title="เต็มจอ ซ่อนเมนูด้านข้างและแถบบน สำหรับฉายในห้องประชุม"
+                >
+                  <Presentation />
+                  <span className="max-2xl:sr-only">โหมดนำเสนอ</span>
+                </Button>
+              )}
+            </div>
           </div>
           {error && (
             <Alert variant="destructive">
@@ -171,74 +187,220 @@ export default function MachineMaintenancePage() {
             <Skeleton className="h-28 w-full rounded-xl bg-white/10" />
           )}
           {data && (
-            <Kpis data={data} onOpen={(card) => open({ type: "card", card })} />
+            <Kpis
+              data={data}
+              fuel={fuel}
+              machines={machines}
+              onOpen={(card) => open({ type: "card", card })}
+              onView={(f) => setKind(f ? "fuel" : ALL_KINDS)}
+            />
           )}
           <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 text-sm text-plate-muted [&_.text-foreground]:text-white [&_.text-muted-foreground]:text-plate-muted">
             <p className="flex items-start gap-1.5">
               <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
               ยอดเบิกจากใบจ่ายสินค้าภายในของระบบ Stock
-              ค่าซ่อมบำรุงไม่รวมน้ำมันเชื้อเพลิงและวัตถุระเบิด ตันมาจากระบบชั่ง เหมืองใช้ตาชั่งผลิต
-              ท่าเรือใช้ตาชั่งขาย
+              ค่าซ่อมบำรุงไม่รวมน้ำมันเชื้อเพลิงและวัตถุระเบิด น้ำมันเชื้อเพลิง (บาท และลิตร)
+              มาจากน้ำมันโซล่ากับเบนซิน ตันมาจากระบบชั่ง เหมืองใช้ตาชั่งผลิต ท่าเรือใช้ตาชั่งขาย
             </p>
             {data && <SyncedAt at={data.last_synced} />}
           </div>
         </div>
-        {data && data.sites.length > 0 && <JumpNav />}
       </header>
 
-      {data && data.sites.length === 0 && (
-        <Alert>
-          <AlertDescription>
-            ยังไม่มีข้อมูลเบิกในช่วงนี้ ลองเลือกช่วงเดือนหรือกลุ่มเครื่องจักรอื่น หรือให้ผู้ดูแลระบบกด
-            "อัปเดตข้อมูล"
-          </AlertDescription>
-        </Alert>
-      )}
+      {/* แถบตัวกรอง + แท็บ ติดด้านบนตอนเลื่อน (ใต้แถบบนของแอป; โหมดนำเสนอไม่มีแถบบน จึงติดขอบจอ) */}
+      <Tabs
+        value={activeTab}
+        onValueChange={(v) => setTab(v as TabId)}
+        className="grid grid-cols-[minmax(0,1fr)] gap-6"
+      >
+        <div className="z-20 -mx-4 -mt-4 grid grid-cols-[minmax(0,1fr)] gap-1 lg:sticky lg:top-14 border-b bg-background/90 px-4 pt-3 shadow-[0_6px_12px_-10px_rgb(0_0_0/0.25)] backdrop-blur md:-mx-6 md:px-6 lg:[html[data-presenting]_&]:top-0">
+          <div className="flex flex-wrap items-center gap-3">
+            {data && (
+              <div className="flex w-full flex-wrap items-center gap-2 lg:flex-nowrap">
+                <Filters
+                  data={data}
+                  groupId={groupId}
+                  onGroupId={(v) => {
+                    // ประเภทย่อยเป็นชั้นที่ 2 ของกลุ่ม เปลี่ยนกลุ่มแล้วเริ่มเลือกประเภทย่อยใหม่
+                    setGroupId(v);
+                    setCarType(null);
+                  }}
+                  carType={carType}
+                  onCarType={setCarType}
+                  kind={kind}
+                  onKind={setKind}
+                />
+                {(groupId !== null ||
+                  carType !== null ||
+                  (!fuel && kind !== ALL_KINDS) ||
+                  params.monthFrom !== null ||
+                  (params.year !== null && params.year !== THIS_YEAR)) && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    title="ล้างตัวกรอง"
+                    onClick={() => {
+                      // ล้างตัวกรองทั้งหมด แต่คงมุมมอง (ค่าซ่อมบำรุง / น้ำมัน) และบริษัทที่เลือกไว้
+                      setGroupId(null);
+                      setCarType(null);
+                      setKind(fuel ? "fuel" : ALL_KINDS);
+                      params.selectPeriod(THIS_YEAR, null, null);
+                    }}
+                  >
+                    <FunnelX />
+                    <span className="max-2xl:sr-only">ล้างตัวกรอง</span>
+                  </Button>
+                )}
+                <PeriodPicker
+                  data={data}
+                  onChange={params.selectPeriod}
+                  compact
+                />
+              </div>
+            )}
+          </div>
+          <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1">
+            {/* จอแคบ: แท็บไม่พอแถวเดียว ใช้เมนูเลือกหัวข้อแทน (ไม่มีแถบเลื่อนแนวนอน) */}
+            {data && data.sites.length > 0 && (
+              <Select
+                value={activeTab}
+                onValueChange={(v) => setTab(v as TabId)}
+              >
+                <SelectTrigger
+                  className="mb-2 w-full justify-start md:hidden [&>svg:last-child]:ml-auto"
+                  aria-label="หัวข้อของหน้า"
+                >
+                  <span className="text-muted-foreground">หัวข้อ:</span>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {tabs.map((t) => (
+                    <SelectItem key={t.id} value={t.id}>
+                      <t.icon aria-hidden />
+                      {t.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+            {data && data.sites.length > 0 && (
+              <TabsList
+                variant="line"
+                aria-label="หัวข้อของหน้า"
+                className="h-auto max-w-full justify-start overflow-x-auto pb-1.5 max-md:hidden"
+              >
+                {tabs.map((t) => (
+                  <TabsTrigger
+                    key={t.id}
+                    value={t.id}
+                    className="flex-none px-3 py-1.5 text-sm"
+                  >
+                    <t.icon aria-hidden />
+                    {t.label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            )}
+            <div className="ml-auto flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pb-2 text-sm">
+              <span className="rounded-lg bg-primary/10 px-2.5 py-1 font-semibold text-primary">
+                {isAll
+                  ? `ทั้งหมด${data ? ` · ${data.sites.length} แห่ง` : ""}`
+                  : (company?.name ?? params.company)}
+              </span>
+              {data && (
+                <span className="text-muted-foreground">
+                  {periodSummary(data)}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
 
-      {data && data.sites.length > 0 && (
-        <>
-          <SiteSummary
-            data={data}
-            kind={kind}
-            onOpen={open}
-            onRegistry={() =>
-              open({ type: "registry", company: params.company! })
-            }
-            onSelect={isAll ? params.selectCompany : undefined}
-          />
-          <Trend data={data} kind={kind} />
-          <TopMachines
-            data={data}
-            onViewAll={() => open({ type: "allMachines" })}
-            onOpen={(m) =>
-              open({
-                type: "machine",
-                ref: {
-                  site: m.site_id,
-                  car: m.car_id,
-                  remark: m.car_id ? "" : m.name,
-                },
-                end: null,
-              })
-            }
-          />
-          <Efficiency data={data} />
-          <MachineGroupCompare
-            data={data}
-            machines={machines}
-            fuel={kind === "fuel"}
-            onOpen={open}
-          />
-          <MaterialGroups period={period} onOpen={open} />
-          <DetailSheet
-            stack={stack}
-            onStack={setStack}
-            data={data}
-            machines={machines}
-            period={period}
-          />
-        </>
-      )}
+        {presenting.on && (
+          <Button
+            className="fixed right-4 bottom-4 z-50 shadow-lg"
+            onClick={presenting.stop}
+          >
+            <Minimize2 />
+            ออกจากโหมดนำเสนอ
+          </Button>
+        )}
+
+        {data && data.sites.length === 0 && (
+          <Alert>
+            <AlertDescription>
+              ยังไม่มีข้อมูลเบิกในช่วงนี้ ลองเลือกช่วงเดือนหรือกลุ่มเครื่องจักรอื่น หรือให้ผู้ดูแลระบบกด
+              "อัปเดตข้อมูล"
+            </AlertDescription>
+          </Alert>
+        )}
+
+        {data && data.sites.length > 0 && (
+          <>
+            <TabPanel id="sites" active={activeTab} className="grid gap-8">
+              <SiteSummary
+                data={data}
+                kind={kind}
+                onOpen={open}
+                onRegistry={() =>
+                  open({ type: "registry", company: params.company! })
+                }
+                onSelect={isAll ? params.selectCompany : undefined}
+              />
+            </TabPanel>
+            {/* แนวโน้มรายเดือน และบาท/ตัน คนละแถวเสมอ (ข้างในบาท/ตันเรียงตามความกว้างของคอลัมน์) */}
+            <TabPanel id="trend" active={activeTab} className="grid gap-8">
+              <div className="@container min-w-0">
+                <Trend data={data} kind={kind} />
+              </div>
+              <div className="@container min-w-0">
+                <Efficiency data={data} fuel={fuel} />
+              </div>
+            </TabPanel>
+            <TabPanel id="machines" active={activeTab} className="grid gap-8">
+              <TopMachines
+                data={data}
+                fuel={fuel}
+                onViewAll={() => open({ type: "allMachines" })}
+                onOpen={(m) =>
+                  open({
+                    type: "machine",
+                    ref: {
+                      site: m.site_id,
+                      car: m.car_id,
+                      remark: m.car_id ? "" : m.name,
+                    },
+                    end: null,
+                  })
+                }
+              />
+              <MachineGroupCompare
+                data={data}
+                machines={machines}
+                fuel={kind === "fuel"}
+                onOpen={open}
+              />
+            </TabPanel>
+            {/* กลุ่มสินค้า = อะไหล่และวัสดุ ไม่เกี่ยวกับน้ำมัน (Mockup ซ่อนในมุมมองน้ำมัน) */}
+            {!fuel && (
+              <TabPanel
+                id="materials"
+                active={activeTab}
+                className="grid gap-8"
+              >
+                <MaterialGroups period={period} onOpen={open} />
+              </TabPanel>
+            )}
+            <DetailSheet
+              stack={stack}
+              onStack={setStack}
+              data={data}
+              machines={machines}
+              period={period}
+            />
+          </>
+        )}
+      </Tabs>
     </main>
   );
 }
@@ -269,13 +431,13 @@ function Filters({
   onKind: (v: string) => void;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-2 text-sm">
+    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-sm lg:flex-nowrap">
       <Select
         value={groupId ? String(groupId) : "all"}
         onValueChange={(v) => onGroupId(v === "all" ? null : Number(v))}
       >
         <SelectTrigger
-          className="w-52"
+          className="w-44 min-w-0 lg:w-auto lg:max-w-44 lg:min-w-28 lg:flex-1"
           aria-label="กลุ่มเครื่องจักร"
           title="กลุ่มเครื่องจักร"
         >
@@ -300,7 +462,7 @@ function Filters({
         onValueChange={(v) => onCarType(v === "all" ? null : Number(v))}
       >
         <SelectTrigger
-          className="w-52"
+          className="w-44 min-w-0 lg:w-auto lg:max-w-44 lg:min-w-28 lg:flex-1"
           aria-label="ประเภทย่อย"
           title="ประเภทย่อยในกลุ่มที่เลือก (เลือกแล้วไม่นับศูนย์ต้นทุนที่ไม่ผูกรถ)"
         >
@@ -315,34 +477,130 @@ function Filters({
           ))}
         </SelectContent>
       </Select>
-      <Select value={kind} onValueChange={onKind}>
-        <SelectTrigger
-          className="w-48"
-          aria-label="ประเภทค่าใช้จ่าย"
-          title="ประเภทค่าใช้จ่าย"
-        >
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={ALL_KINDS}>ทุกประเภทค่าใช้จ่าย</SelectItem>
-          {data.kinds.map((k) => (
-            <SelectItem key={k.code} value={k.code}>
-              {k.name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      {/* มุมมองน้ำมันมีหมวดเดียว ไม่ต้องเลือกประเภทค่าใช้จ่าย */}
+      {kind !== "fuel" && (
+        <Select value={kind} onValueChange={onKind}>
+          <SelectTrigger
+            className="w-48 min-w-0 lg:w-auto lg:max-w-48 lg:min-w-28 lg:flex-1"
+            aria-label="ประเภทค่าใช้จ่าย"
+            title="ประเภทค่าใช้จ่าย"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL_KINDS}>ทุกประเภทค่าใช้จ่าย</SelectItem>
+            {data.kinds.map((k) => (
+              <SelectItem key={k.code} value={k.code}>
+                {k.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
     </div>
   );
 }
 
+const THIS_YEAR = new Date().getFullYear();
+/** กลุ่มเครื่องจักรโรงโม่ (backend CRUSHER_GROUPS) กรองกลุ่มนี้แล้วบาท/ตันแยกรายโรงโม่ */
+const CRUSHER_GROUP_CODES = new Set(["CRP", "CRR"]);
+
+/** สลับมุมมอง ค่าซ่อมบำรุง / น้ำมันเชื้อเพลิง (ตาม Mockup) */
+function ViewTabs({
+  fuel,
+  onChange,
+}: {
+  fuel: boolean;
+  onChange: (fuel: boolean) => void;
+}) {
+  // สีประจำมุมมอง (ตาม Mockup: ค่าซ่อม = น้ำเงิน, น้ำมัน = ส้ม) ปุ่มที่เลือกเป็นสีเต็ม เห็นชัดบนแผงสีเข้ม
+  const tabs = [
+    { fuel: false, label: "ค่าซ่อมบำรุง", icon: Wrench, color: "#2a78d6" },
+    { fuel: true, label: "น้ำมันเชื้อเพลิง", icon: Fuel, color: "#e8892b" },
+  ];
+  return (
+    <div
+      role="group"
+      aria-label="มุมมอง"
+      className="inline-flex gap-1 rounded-xl bg-black/25 p-1 ring-1 ring-white/20"
+    >
+      {tabs.map((t) => {
+        const on = fuel === t.fuel;
+        return (
+          <button
+            key={t.label}
+            type="button"
+            aria-pressed={on}
+            onClick={() => onChange(t.fuel)}
+            className={cn(
+              "inline-flex items-center gap-2 rounded-lg px-4 py-2 text-base font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white motion-reduce:transition-none",
+              on
+                ? "text-white shadow-md ring-2 ring-white/70"
+                : "text-white/75 hover:bg-white/10 hover:text-white",
+            )}
+            style={on ? { background: t.color } : undefined}
+          >
+            <t.icon className="size-5" aria-hidden />
+            {t.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** โหมดนำเสนอ: เต็มจอ ซ่อนเมนูด้านข้างและแถบบนของแอป (CSS: html[data-presenting] ใน index.css)
+ * ออกได้ทั้งปุ่ม "ออกจากโหมดนำเสนอ" และ Esc (ออกจากเต็มจอ) */
+function usePresentation() {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    if (!on) return;
+    const root = document.documentElement;
+    root.dataset.presenting = "";
+    const onChange = () => {
+      if (!document.fullscreenElement) setOn(false);
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onChange);
+      delete root.dataset.presenting;
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    };
+  }, [on]);
+  return {
+    on,
+    // เบราว์เซอร์ที่ไม่ให้เต็มจอ (เช่นเปิดใน iframe) ยังซ่อนเมนูได้
+    start: () => {
+      setOn(true);
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    },
+    stop: () => setOn(false),
+  };
+}
+
 function Kpis({
   data,
+  fuel,
+  machines,
   onOpen,
+  onView,
 }: {
   data: MachineMaintenance;
+  fuel: boolean;
+  machines: MmMachines | undefined;
   onOpen: (card: CardId) => void;
+  /** สลับมุมมอง (การ์ด "ไปหน้าน้ำมัน" / "ไปหน้าค่าซ่อม" ตาม Mockup) */
+  onView: (fuel: boolean) => void;
 }) {
+  if (fuel)
+    return (
+      <FuelKpis
+        data={data}
+        machines={machines}
+        onOpen={onOpen}
+        onView={onView}
+      />
+    );
   const t = data.totals;
   const a = t.amounts;
   const share = (v: number) => (t.maintenance ? (v / t.maintenance) * 100 : 0);
@@ -397,6 +655,7 @@ function Kpis({
   ];
   const hit =
     "rounded-md text-left hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white";
+  const tile = KPI_TILE;
   const unit = (
     <small className="ml-1 font-sans text-xs font-normal text-plate-muted">
       บาท
@@ -409,57 +668,48 @@ function Kpis({
       aria-label="สรุปค่าใช้จ่าย"
       className="@container rounded-xl bg-white/[0.06] p-5 ring-1 ring-white/10"
     >
-      <div className="grid gap-5 @4xl:grid-cols-[minmax(0,1fr)_20rem]">
-        <div className="@container/kpi grid min-w-0 content-start gap-2">
-          <button
-            type="button"
-            className={`${hit} flex flex-wrap items-baseline justify-between gap-x-4 border-b-2 border-white/30 px-2 pb-2`}
+      <div className="grid gap-5 @4xl:grid-cols-[minmax(0,1fr)_19rem]">
+        <div className="@container/kpi grid min-w-0 content-start gap-3">
+          <KpiHero
+            label="ค่าซ่อมบำรุงรวม"
+            value={num(t.maintenance, 2)}
+            note={fleetNote(machines)}
             onClick={() => onOpen("maintenance")}
+          />
+          {/* สัดส่วนทั้ง 4 ประเภทในแถบเดียว สีตรงกับการ์ดด้านล่าง */}
+          <div
+            className="mx-2 flex h-2.5 overflow-hidden rounded-full bg-white/15"
+            aria-hidden
           >
-            <span className="grid">
-              <span className="text-base font-semibold">ค่าซ่อมบำรุงรวม</span>
-              <span className="text-xs text-plate-muted">
-                กดเพื่อดูรายแห่ง/รายเครื่อง
-              </span>
-            </span>
-            <span className="font-heading text-3xl font-semibold tracking-tight tabular-nums @lg/kpi:text-4xl">
-              {num(t.maintenance, 2)}
-              {unit}
-            </span>
-          </button>
-          <ul className="grid">
             {parts.map((p) => (
-              <li key={p.card}>
+              <span
+                key={p.card}
+                className="h-full brightness-150"
+                style={{ width: `${share(p.value)}%`, background: p.color }}
+              />
+            ))}
+          </div>
+          <ul className="grid grid-cols-2 gap-2 @2xl/kpi:grid-cols-4">
+            {parts.map((p) => (
+              <li key={p.card} className="grid">
                 <button
                   type="button"
-                  className={`${hit} grid w-full grid-cols-[minmax(0,1fr)_auto_4rem] items-center gap-3 @xl/kpi:grid-cols-[9rem_minmax(3rem,1fr)_auto_4.5rem] px-2 py-1.5 text-sm`}
+                  className={`${hit} ${tile}`}
                   onClick={() => onOpen(p.card)}
                 >
-                  <span className="flex items-center gap-2 truncate">
+                  <span className="flex items-center gap-2 text-sm text-plate-muted">
                     <span
                       className="size-2.5 shrink-0 rounded-sm brightness-150"
                       style={{ background: p.color }}
                       aria-hidden
                     />
-                    {p.label}
+                    <span className="truncate">{p.label}</span>
                   </span>
-                  <span
-                    className="hidden h-2 overflow-hidden rounded-full bg-white/15 @xl/kpi:block"
-                    aria-hidden
-                  >
-                    <span
-                      className="block h-full rounded-full brightness-150"
-                      style={{
-                        width: `${share(p.value)}%`,
-                        background: p.color,
-                      }}
-                    />
-                  </span>
-                  <span className="text-right font-heading text-lg font-semibold tabular-nums">
+                  <span className="font-heading text-xl font-semibold tabular-nums">
                     {num(p.value, 2)}
                   </span>
-                  <span className="text-right text-plate-muted tabular-nums">
-                    {num(share(p.value), 2)}%
+                  <span className="text-xs text-plate-muted tabular-nums">
+                    {num(share(p.value), 2)}% ของค่าซ่อม
                   </span>
                 </button>
               </li>
@@ -467,15 +717,18 @@ function Kpis({
           </ul>
         </div>
         <div className="grid min-w-0 gap-2 border-t border-dashed border-white/30 pt-4 @xl:grid-cols-2 @4xl:grid-cols-1 @4xl:grid-rows-[auto_1fr_1fr] @4xl:border-t-0 @4xl:border-l @4xl:pt-0 @4xl:pl-5">
-          <h2 className="px-2 text-sm text-plate-muted @xl:col-span-2 @4xl:col-span-1">
+          <h2 className="px-1 text-sm font-semibold text-plate-muted @xl:col-span-2 @4xl:col-span-1">
             แยกจากค่าซ่อมบำรุง
           </h2>
           {others.map((o) => (
             <button
               key={o.card}
               type="button"
-              className={`${hit} grid content-center gap-0.5 bg-white/[0.05] px-3 py-2 ring-1 ring-white/10`}
-              onClick={() => onOpen(o.card)}
+              className={`${hit} ${tile} content-center`}
+              // น้ำมัน: ไปมุมมองน้ำมัน (ตาม Mockup) ส่วนวัตถุระเบิดเปิดรายละเอียด
+              onClick={() =>
+                o.card === "fuel" ? onView(true) : onOpen(o.card)
+              }
             >
               <span className="flex items-center gap-2 text-sm">
                 <span
@@ -484,6 +737,11 @@ function Kpis({
                   aria-hidden
                 />
                 {o.label}
+                {o.card === "fuel" && (
+                  <span className="ml-auto text-xs text-plate-muted">
+                    ไปหน้าน้ำมัน →
+                  </span>
+                )}
               </span>
               <span className="font-heading text-2xl font-semibold break-all tabular-nums">
                 {num(o.value, 2)}
@@ -500,62 +758,278 @@ function Kpis({
   );
 }
 
-const JUMPS = [
-  ["mm-sites", "รายแห่ง"],
-  ["mm-trend", "แนวโน้มรายเดือน"],
-  ["mm-top", "เครื่องจักรต้นทุนสูง"],
-  ["mm-efficiency", "บาท/ตัน"],
-  ["mm-compare", "เทียบกลุ่มเครื่องจักร"],
-  ["mm-materials", "กลุ่มสินค้า"],
-] as const;
+/** การ์ดย่อยในแผงสรุป (แยกประเภท / รายการที่ไม่นับเป็นค่าซ่อม) หน้าตาเดียวกันทั้งแผง */
+const KPI_TILE =
+  "grid h-full content-start gap-1 rounded-lg bg-white/[0.06] px-3 py-2.5 ring-1 ring-white/10";
 
-/** ทางลัดไปแต่ละหัวข้อของหน้า (หน้ายาว) */
-function JumpNav() {
-  const go = (id: string) => {
-    const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)")
-      .matches;
-    document
-      .getElementById(id)
-      ?.scrollIntoView({ behavior: smooth ? "smooth" : "auto" });
-  };
+/** ยอดรวมหลักของแผง: ชื่อบน ตัวเลขใหญ่ล่าง ชิดซ้ายแนวเดียวกับการ์ดด้านล่าง */
+function KpiHero({
+  label,
+  value,
+  color,
+  note,
+  onClick,
+}: {
+  label: string;
+  value: string;
+  color?: string;
+  /** บรรทัดเล็กใต้ยอด เช่น จำนวนเครื่องจักร */
+  note?: string;
+  onClick: () => void;
+}) {
   return (
-    <nav
-      aria-label="ไปยังหัวข้อ"
-      className="flex flex-wrap items-center gap-2 text-sm"
+    <button
+      type="button"
+      className="group grid gap-0.5 rounded-md px-2 text-left hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white"
+      onClick={onClick}
     >
-      <span className="text-muted-foreground">ไปที่</span>
-      {JUMPS.map(([id, label]) => (
-        <button
-          key={id}
-          type="button"
-          className="rounded-full border bg-card px-3 py-1 hover:border-primary hover:text-primary focus-visible:outline-2 focus-visible:outline-ring"
-          onClick={() => go(id)}
-        >
+      <span className="flex flex-wrap items-center justify-between gap-x-3">
+        <span className="flex items-center gap-2 text-base font-semibold">
+          {color && (
+            <span
+              className="size-2.5 shrink-0 rounded-sm brightness-150"
+              style={{ background: color }}
+              aria-hidden
+            />
+          )}
           {label}
-        </button>
-      ))}
-    </nav>
+        </span>
+        <span className="text-xs text-plate-muted group-hover:text-white">
+          ดูรายแห่ง/รายเครื่อง →
+        </span>
+      </span>
+      <span className="font-heading text-4xl font-semibold tracking-tight tabular-nums @2xl/kpi:text-5xl">
+        {value}
+        <small className="ml-1.5 font-sans text-sm font-normal text-plate-muted">
+          บาท
+        </small>
+      </span>
+      {note && <span className="text-sm text-plate-muted">{note}</span>}
+    </button>
   );
 }
 
-/** ต้นทุนค่าซ่อมต่อตัน: แท่งแนวนอนต่อแห่ง กดแท่งเพื่อดูแนวโน้มรายเดือนของแห่งนั้น */
-function Efficiency({ data }: { data: MachineMaintenance }) {
-  const rated = data.sites.filter((s) => s.baht_per_ton !== null);
-  const missing = data.sites.filter((s) => s.baht_per_ton === null);
+/** จำนวนเครื่องจักรตามทะเบียน แยกของบริษัท / เช่า (ตาม Mockup) undefined = ยังโหลดไม่เสร็จ */
+function fleetNote(machines: MmMachines | undefined) {
+  if (!machines) return undefined;
+  const total = machines.fleet.reduce((n, f) => n + f.count, 0);
+  const rented = machines.fleet.reduce((n, f) => n + f.rented, 0);
+  return `เครื่องจักร ${num(total, 0)} เครื่อง (ของบริษัท ${num(total - rented, 0)} · เช่า ${num(rented, 0)})`;
+}
+
+/** แผงสรุปของมุมมองน้ำมัน (ตาม Mockup): ยอดน้ำมัน ปริมาณ ราคาเฉลี่ย และทางไปหน้าค่าซ่อม */
+function FuelKpis({
+  data,
+  machines,
+  onOpen,
+  onView,
+}: {
+  data: MachineMaintenance;
+  machines: MmMachines | undefined;
+  onOpen: (card: CardId) => void;
+  onView: (fuel: boolean) => void;
+}) {
+  const t = data.totals;
+  const baht = t.amounts.fuel;
+  const litres = t.fuel_litres;
+  // เครื่องที่เติมน้ำมัน (ไม่นับศูนย์ต้นทุน) เทียบจำนวนเครื่องตามทะเบียน
+  const fuelled = machines?.machines.filter(
+    (m) => !m.is_cost_centre && m.fuel_litres > 0,
+  ).length;
+  const fleet = machines?.fleet.reduce((n, f) => n + f.count, 0);
+  const hit =
+    "rounded-md text-left hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white";
+  const small = "ml-1 font-sans text-xs font-normal text-plate-muted";
+  const stats = [
+    {
+      label: "ปริมาณ",
+      value: num(litres, 2),
+      unit: "ลิตร",
+    },
+    {
+      label: "ราคาเฉลี่ย",
+      value: litres ? num(baht / litres, 2) : "—",
+      unit: "บาท/ลิตร",
+      note:
+        fuelled !== undefined
+          ? `เติมน้ำมัน ${num(fuelled, 0)}${fleet ? ` จาก ${num(fleet, 0)}` : ""} เครื่อง`
+          : undefined,
+    },
+    {
+      label: "ลิตร/ตัน",
+      value: t.litres_per_ton === null ? "—" : num(t.litres_per_ton, 2),
+      unit: "ลิตร/ตัน",
+      note: "นับเฉพาะแห่งที่มียอดผลิต",
+    },
+  ];
+  return (
+    <section
+      aria-label="สรุปน้ำมันเชื้อเพลิง"
+      className="@container rounded-xl bg-white/[0.06] p-5 ring-1 ring-white/10"
+    >
+      <div className="grid gap-5 @4xl:grid-cols-[minmax(0,1fr)_19rem]">
+        <div className="@container/kpi grid min-w-0 content-start gap-3">
+          <KpiHero
+            label="น้ำมันเชื้อเพลิงรวม"
+            color={KIND_COLOR.fuel}
+            value={num(baht, 2)}
+            onClick={() => onOpen("fuel")}
+          />
+          <div className="grid gap-2 @xl/kpi:grid-cols-3">
+            {stats.map((x) => (
+              <button
+                key={x.label}
+                type="button"
+                className={`${hit} ${KPI_TILE}`}
+                onClick={() => onOpen("fuel")}
+              >
+                <span className="text-sm text-plate-muted">{x.label}</span>
+                <span className="font-heading text-2xl font-semibold break-all tabular-nums">
+                  {x.value}
+                  <small className={small}>{x.unit}</small>
+                </span>
+                {x.note && (
+                  <span className="text-xs text-plate-muted">{x.note}</span>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="grid min-w-0 content-start gap-2 border-t border-dashed border-white/30 pt-4 @4xl:grid-rows-[auto_1fr] @4xl:content-stretch @4xl:border-t-0 @4xl:border-l @4xl:pt-0 @4xl:pl-5">
+          <h2 className="px-1 text-sm font-semibold text-plate-muted">
+            แยกจากน้ำมัน
+          </h2>
+          <button
+            type="button"
+            className={`${hit} ${KPI_TILE}`}
+            onClick={() => onView(false)}
+          >
+            <span className="flex items-center gap-2 text-sm">
+              <Wrench className="size-3.5" aria-hidden />
+              ค่าซ่อมบำรุง
+              <span className="ml-auto text-xs text-plate-muted">
+                ไปหน้าค่าซ่อม →
+              </span>
+            </span>
+            <span className="font-heading text-2xl font-semibold break-all tabular-nums">
+              {num(t.maintenance, 2)}
+              <small className={small}>บาท</small>
+            </span>
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** ทางลัดไปแต่ละหัวข้อของหน้า (หน้ายาว) */
+type TabId = "all" | "sites" | "trend" | "machines" | "materials";
+
+/** เนื้อหาของแท็บ: แท็บ "ทั้งหมด" แสดงทุกหัวข้อเรียงต่อกัน */
+function TabPanel({
+  id,
+  active,
+  className,
+  children,
+}: {
+  id: Exclude<TabId, "all">;
+  active: TabId;
+  className?: string;
+  children: ReactNode;
+}) {
+  if (active !== "all" && active !== id) return null;
+  return (
+    <div role="tabpanel" aria-label={id} className={cn("min-w-0", className)}>
+      {children}
+    </div>
+  );
+}
+
+/** แท็บของหน้า (แทนการเลื่อนยาวทีละหัวข้อ) */
+function pageTabs(fuel: boolean) {
+  return [
+    { id: "all", label: "ทั้งหมด", icon: LayoutGrid },
+    { id: "sites", label: "รายแห่ง", icon: Building2 },
+    {
+      id: "trend",
+      label: fuel ? "แนวโน้มและลิตร/ตัน" : "แนวโน้มและบาท/ตัน",
+      icon: TrendingUp,
+    },
+    { id: "machines", label: "เครื่องจักร", icon: Truck },
+    ...(fuel ? [] : [{ id: "materials", label: "กลุ่มสินค้า", icon: Boxes }]),
+  ] as { id: TabId; label: string; icon: typeof Truck }[];
+}
+
+/** ต้นทุนค่าซ่อมต่อตัน (มุมมองน้ำมัน: ลิตร/ตัน) แท่งแนวนอนต่อแห่ง กดแท่งเพื่อดูแนวโน้มรายเดือนของแห่งนั้น */
+function Efficiency({
+  data,
+  fuel,
+}: {
+  data: MachineMaintenance;
+  fuel: boolean;
+}) {
+  const ratio = (s: MmSite | MmCrusher) =>
+    fuel ? s.litres_per_ton : s.baht_per_ton;
+  const unit = fuel ? "ลิตร/ตัน" : "บาท/ตัน";
+  const rated = data.sites.filter((s) => ratio(s) !== null);
+  const missing = data.sites.filter((s) => ratio(s) === null);
+  // กรองกลุ่มโรงโม่ = แยกแท่งตามโรงโม่ (ตาม Mockup "บาท/ตันผ่านโรงโม่") เฉพาะแห่งที่ผูกเครื่องกับโรงโม่แล้ว
+  const groupCode = data.machine_groups.find(
+    (g) => g.id === data.machine_group,
+  )?.code;
+  const byCrusher = !!groupCode && CRUSHER_GROUP_CODES.has(groupCode);
+  const bars = data.sites.flatMap((s) => {
+    const own = byCrusher && s.crushers.length > 0;
+    const units = own ? s.crushers : [s];
+    return units
+      .filter((u) => ratio(u) !== null)
+      .map((u) => ({
+        site: s,
+        label: own ? `${s.name} · ${u.name}` : s.name,
+        value: ratio(u) ?? 0,
+        maintenance: u.maintenance,
+        litres: u.fuel_litres,
+        tons: u.tons ?? 0,
+        fuelBaht: own ? null : s.amounts.fuel,
+      }));
+  });
+  // โรงโม่ที่คิดต่อตันไม่ได้: ตาชั่งไม่ครบ หรือเครื่องที่ไม่ระบุโรงโม่
+  const crusherGaps = byCrusher
+    ? data.sites.flatMap((s) =>
+        s.crushers
+          .filter(
+            (c) =>
+              ratio(c) === null && (fuel ? c.fuel_litres : c.maintenance) > 0,
+          )
+          .map((c) => ({ site: s, c })),
+      )
+    : [];
+  const unassigned = crusherGaps.filter(({ c }) => c.id === null);
+  const noScale = crusherGaps.filter(({ c }) => c.id !== null);
   const [picked, setPicked] = useState<string | null>(null);
   const site = rated.find((s) => s.id === picked) ?? null;
   // ค่าเริ่มต้น: รวมทุกแห่ง บาท/ตันรายเดือนคิดเฉพาะแห่งที่มีตันในเดือนนั้น
   const combined = useMemo(() => {
-    const byMonth = new Map<
-      string,
-      { maintenance: number; tons: number; rated: number }
-    >();
+    const zero = {
+      maintenance: 0,
+      tons: 0,
+      rated: 0,
+      fuel: 0,
+      litres: 0,
+      ratedLitres: 0,
+    };
+    const byMonth = new Map<string, typeof zero>();
     for (const s of data.sites)
       for (const m of s.monthly) {
-        const c = byMonth.get(m.month) ?? { maintenance: 0, tons: 0, rated: 0 };
+        const c = byMonth.get(m.month) ?? { ...zero };
         c.maintenance += m.maintenance;
         c.tons += m.tons;
-        if (m.tons > 0) c.rated += m.maintenance;
+        c.fuel += m.fuel;
+        c.litres += m.fuel_litres;
+        if (m.tons > 0) {
+          c.rated += m.maintenance;
+          c.ratedLitres += m.fuel_litres;
+        }
         byMonth.set(m.month, c);
       }
     return [...byMonth.entries()]
@@ -564,7 +1038,11 @@ function Efficiency({ data }: { data: MachineMaintenance }) {
         month,
         maintenance: c.maintenance,
         tons: c.tons,
-        baht_per_ton: c.tons > 0 ? c.rated / c.tons : null,
+        baht_per_ton: c.tons > 0 && c.rated ? c.rated / c.tons : null,
+        fuel: c.fuel,
+        fuel_litres: c.litres,
+        litres_per_ton:
+          c.tons > 0 && c.ratedLitres ? c.ratedLitres / c.tons : null,
       }));
   }, [data]);
   const sitePicker = (
@@ -591,7 +1069,7 @@ function Efficiency({ data }: { data: MachineMaintenance }) {
       type: "bar",
       events: {
         dataPointSelection: (_e, _c, cfg) => {
-          const s = cfg ? rated[cfg.dataPointIndex] : undefined;
+          const s = cfg ? bars[cfg.dataPointIndex]?.site : undefined;
           if (s) setPicked((p) => (p === s.id ? null : s.id));
         },
       },
@@ -606,7 +1084,7 @@ function Efficiency({ data }: { data: MachineMaintenance }) {
         dataLabels: { position: "top" },
       },
     },
-    colors: rated.map((s) => BUSINESS_COLOR[s.business]),
+    colors: bars.map((b) => BUSINESS_COLOR[b.site.business]),
     legend: { show: false },
     dataLabels: {
       enabled: true,
@@ -616,66 +1094,155 @@ function Efficiency({ data }: { data: MachineMaintenance }) {
     },
     grid: { padding: { right: 40 } },
     xaxis: {
-      categories: rated.map((s) => s.name),
+      categories: bars.map((b) => b.label),
       min: 0,
       // เผื่อที่ท้ายแกนให้ตัวเลขของแท่งที่ยาวที่สุดไม่ทับแท่ง
-      max: Math.max(1, ...rated.map((s) => s.baht_per_ton ?? 0)) * 1.15,
-      labels: { formatter: (v: string) => num(Number(v), 0) },
+      max: Math.max(fuel ? 0.1 : 1, ...bars.map((b) => b.value)) * 1.15,
+      labels: { formatter: (v: string) => num(Number(v), fuel ? 1 : 0) },
     },
     tooltip: {
       y: {
         formatter: (v: number, o?: { dataPointIndex: number }) => {
-          const s = o ? rated[o.dataPointIndex] : undefined;
-          return s
-            ? `${num(v, 2)} บาท/ตัน · ค่าซ่อม ${millions(s.maintenance)} ล้าน ÷ ${num(s.tons, 2)} ตัน`
-            : `${num(v, 2)} บาท/ตัน`;
+          const b = o ? bars[o.dataPointIndex] : undefined;
+          if (!b) return `${num(v, 2)} ${unit}`;
+          return fuel
+            ? `${num(v, 2)} ลิตร/ตัน · ${num(b.litres, 0)} ลิตร ÷ ${num(b.tons, 2)} ตัน${b.fuelBaht === null ? "" : ` · น้ำมัน ${num(b.fuelBaht / b.tons, 2)} บาท/ตัน`}`
+            : `${num(v, 2)} บาท/ตัน · ค่าซ่อม ${millions(b.maintenance)} ล้าน ÷ ${num(b.tons, 2)} ตัน`;
         },
       },
     },
   });
 
   // แท่งละ ~22px พอให้อ่านชื่อแห่งได้ กราฟรายเดือนด้านขวาสูงเท่ากัน
-  const chartHeight = Math.max(220, rated.length * 22 + 50);
+  const chartHeight = Math.max(220, bars.length * 22 + 50);
+  const perTon = byCrusher ? `${fuel ? "ลิตร" : "บาท"}/ตันผ่านโรงโม่` : unit;
 
   return (
     <Section
       id="mm-efficiency"
-      title="ต้นทุนค่าซ่อม (บาท/ตัน)"
-      description="ค่าซ่อมบำรุง ÷ ตันของแต่ละแห่ง ใช้วัดประสิทธิภาพการซ่อมบำรุง ไม่ใช่ต้นทุนสินค้าต่อตันขาย กดแท่งเพื่อดูแนวโน้มของแห่งนั้น"
+      title={fuel ? `น้ำมันเชื้อเพลิงต่อตัน (${perTon})` : `ต้นทุนค่าซ่อม (${perTon})`}
+      description={
+        byCrusher
+          ? `${fuel ? "ลิตรน้ำมันเชื้อเพลิง" : "ค่าซ่อมบำรุง"}ของเครื่องกลุ่มโรงโม่ ÷ ตันตาชั่งของโรงโม่นั้น (แยกรายโรงโม่) นับเครื่องที่ผูกกับโรงโม่ใน Admin (การจับคู่โรงโม่ของ webweight) แห่งที่ยังไม่ได้ผูกเครื่องใช้ตันของทั้งแห่ง กดแท่งเพื่อดูแนวโน้มของแห่งนั้น`
+          : fuel
+            ? "ลิตรน้ำมันเชื้อเพลิง ÷ ตันของแต่ละแห่ง ตัวหลักเป็นลิตร/ตัน (ไม่แกว่งตามราคาน้ำมัน) บาท/ตันของน้ำมันดูได้ในกล่องข้อความของแท่ง กดแท่งเพื่อดูแนวโน้มของแห่งนั้น"
+            : "ค่าซ่อมบำรุง ÷ ตันของแต่ละแห่ง ใช้วัดประสิทธิภาพการซ่อมบำรุง ไม่ใช่ต้นทุนสินค้าต่อตันขาย กดแท่งเพื่อดูแนวโน้มของแห่งนั้น"
+      }
       warnings={[
         missing.length > 0 &&
-          `ไม่มียอดผลิตหรือยอดเบิกในช่วงนี้ จึงคิดบาท/ตันไม่ได้: ${missing.map((s) => s.name).join(", ")}`,
+          `ไม่มียอดผลิตหรือ${fuel ? "ไม่ได้เติมน้ำมัน" : "ยอดเบิก"}ในช่วงนี้ จึงคิด${unit}ไม่ได้: ${missing.map((s) => s.name).join(", ")}`,
+        unassigned.length > 0 &&
+          `ไม่ระบุโรงโม่ (เครื่องที่ยังไม่ได้ผูก หรือผูกไว้หลายโรงโม่ จึงไม่อยู่ในกราฟ): ${unassigned
+            .map(
+              ({ site, c }) =>
+                `${site.name} ${c.machines} เครื่อง ${fuel ? `${num(c.fuel_litres, 0)} ลิตร` : `${millions(c.maintenance)} ล้าน`}`,
+            )
+            .join(", ")}`,
+        noScale.length > 0 &&
+          `ตาชั่งโรงโม่มีข้อมูลไม่ถึง 80% ของวันผลิต จึงคิด${unit}ไม่ได้: ${noScale
+            .map(
+              ({ site, c }) =>
+                `${site.name} · ${c.name} ${fuel ? `${num(c.fuel_litres, 0)} ลิตร` : `${millions(c.maintenance)} ล้าน`}`,
+            )
+            .join(", ")}`,
       ]}
     >
-      <BusinessStrip data={data} />
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[3fr_2fr]">
+      <BusinessStrip data={data} fuel={fuel} />
+      <div className="grid grid-cols-1 gap-4 @4xl:grid-cols-[3fr_2fr]">
         <ChartCard
-          title="บาท/ตัน แยกตามแห่ง"
-          unit="บาท/ตัน"
-          empty={rated.length === 0}
-          rows={[
-            ["แห่ง", "กลุ่ม", "ค่าซ่อมบำรุง (บาท)", "ตัน", "ที่มาของตัน", "บาท/ตัน"],
-            ...data.sites.map((s) => [
-              s.name,
-              businessName(data, s.business),
-              s.maintenance,
-              s.tons,
-              s.ton_source === "sell" ? "ตาชั่งขาย" : "ตาชั่งผลิต",
-              s.baht_per_ton,
-            ]),
-          ]}
+          title={byCrusher ? `${unit} แยกตามแห่ง / โรงโม่` : `${unit} แยกตามแห่ง`}
+          unit={unit}
+          empty={bars.length === 0}
+          rows={
+            byCrusher
+              ? [
+                  [
+                    "แห่ง",
+                    "โรงโม่",
+                    "เครื่อง",
+                    fuel ? "น้ำมัน (ลิตร)" : "ค่าซ่อมบำรุง (บาท)",
+                    "ตัน",
+                    unit,
+                  ],
+                  ...data.sites.flatMap((s) =>
+                    s.crushers.length > 0
+                      ? s.crushers.map((c) => [
+                          s.name,
+                          c.name,
+                          c.machines,
+                          fuel ? c.fuel_litres : c.maintenance,
+                          c.tons,
+                          ratio(c),
+                        ])
+                      : [
+                          [
+                            s.name,
+                            "ทั้งแห่ง",
+                            s.machines,
+                            fuel ? s.fuel_litres : s.maintenance,
+                            s.tons,
+                            ratio(s),
+                          ],
+                        ],
+                  ),
+                ]
+              : fuel
+                ? [
+                    [
+                      "แห่ง",
+                      "กลุ่ม",
+                      "น้ำมัน (บาท)",
+                      "น้ำมัน (ลิตร)",
+                      "ตัน",
+                      "ที่มาของตัน",
+                      "ลิตร/ตัน",
+                    ],
+                    ...data.sites.map((s) => [
+                      s.name,
+                      businessName(data, s.business),
+                      s.amounts.fuel,
+                      s.fuel_litres,
+                      s.tons,
+                      s.ton_source === "sell" ? "ตาชั่งขาย" : "ตาชั่งผลิต",
+                      s.litres_per_ton,
+                    ]),
+                  ]
+                : [
+                    [
+                      "แห่ง",
+                      "กลุ่ม",
+                      "ค่าซ่อมบำรุง (บาท)",
+                      "ตัน",
+                      "ที่มาของตัน",
+                      "บาท/ตัน",
+                    ],
+                    ...data.sites.map((s) => [
+                      s.name,
+                      businessName(data, s.business),
+                      s.maintenance,
+                      s.tons,
+                      s.ton_source === "sell" ? "ตาชั่งขาย" : "ตาชั่งผลิต",
+                      s.baht_per_ton,
+                    ]),
+                  ]
+          }
         >
           <Chart
+            // เปลี่ยนมุมมองแล้วสร้างกราฟใหม่ (แกนและข้อความในกล่องเปลี่ยนทั้งชุด)
+            key={`${unit}-${byCrusher}`}
             type="bar"
             height={chartHeight}
             options={options}
-            series={[
-              { name: "บาท/ตัน", data: rated.map((s) => s.baht_per_ton ?? 0) },
-            ]}
+            series={[{ name: unit, data: bars.map((b) => b.value) }]}
           />
         </ChartCard>
         {site ? (
-          <SiteTrend site={site} height={chartHeight} actions={sitePicker} />
+          <SiteTrend
+            site={site}
+            fuel={fuel}
+            height={chartHeight}
+            actions={sitePicker}
+          />
         ) : (
           <SiteTrend
             site={{
@@ -684,8 +1251,9 @@ function Efficiency({ data }: { data: MachineMaintenance }) {
               ton_source: "mill",
               monthly: combined,
             }}
+            fuel={fuel}
             title="รวมทุกแห่ง · รายเดือน"
-            description={`${data.sites.length} แห่ง · บาท/ตันคิดเฉพาะแห่งที่มีตันในเดือนนั้น · เลือกแห่งหรือกดแท่งด้านซ้ายเพื่อดูรายแห่ง`}
+            description={`${data.sites.length} แห่ง · ${unit}คิดเฉพาะแห่งที่มีตันในเดือนนั้น · เลือกแห่งหรือกดแท่งด้านซ้ายเพื่อดูรายแห่ง`}
             color="#E9B824"
             height={chartHeight}
             actions={sitePicker}
@@ -701,7 +1269,13 @@ function businessName(data: MachineMaintenance, code: BusinessCode) {
 }
 
 /** สรุปรายกลุ่มธุรกิจ: ยิปซัม / หิน / โดโลไมท์ / ท่าเรือ */
-function BusinessStrip({ data }: { data: MachineMaintenance }) {
+function BusinessStrip({
+  data,
+  fuel,
+}: {
+  data: MachineMaintenance;
+  fuel: boolean;
+}) {
   return (
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-[repeat(auto-fit,minmax(11rem,1fr))]">
       {data.businesses.map((b) => (
@@ -715,15 +1289,19 @@ function BusinessStrip({ data }: { data: MachineMaintenance }) {
               {b.name} · {b.sites} แห่ง
             </span>
             <span className="shrink-0 font-heading text-xl font-semibold tabular-nums">
-              {b.baht_per_ton === null ? "—" : num(b.baht_per_ton, 2)}
+              {(fuel ? b.litres_per_ton : b.baht_per_ton) === null
+                ? "—"
+                : num((fuel ? b.litres_per_ton : b.baht_per_ton) ?? 0, 2)}
               <small className="ml-1 font-sans text-xs font-normal text-muted-foreground">
-                บาท/ตัน
+                {fuel ? "ลิตร/ตัน" : "บาท/ตัน"}
               </small>
             </span>
           </div>
           <div className="text-xs text-muted-foreground">
-            ค่าซ่อม {millions(b.maintenance)} ล้าน ·{" "}
-            {b.tons ? `${num(b.tons, 2)} ตัน` : "ไม่มียอดผลิต"}
+            {fuel
+              ? `น้ำมัน ${num(b.fuel_litres, 0)} ลิตร`
+              : `ค่าซ่อม ${millions(b.maintenance)} ล้าน`}{" "}
+            · {b.tons ? `${num(b.tons, 2)} ตัน` : "ไม่มียอดผลิต"}
           </div>
         </div>
       ))}
@@ -1354,43 +1932,57 @@ const RANK_GROUPS = [
     color: "#c98500",
     // สีกลุ่มเป็นค่าคงที่ ใส่เป็นคลาสตรง ๆ ให้ Tailwind สร้างได้
     card: "border-t-4 border-t-[#c98500]",
-    perTon: "บาท/ตันผลิตของแห่ง",
   },
   {
     key: "other",
     title: "เครื่องจักรอื่น",
     color: "#2a78d6",
     card: "border-t-4 border-t-[#2a78d6]",
-    perTon: "บาท/ตันผลิตของแห่ง",
   },
 ] as const;
 
-/** เครื่องจักรต้นทุนสูง: 2 การ์ด โรงโม่ / เครื่องจักรอื่น สลับเรียงตามบาท (ค่าเริ่มต้น) หรือบาท/ตัน */
+/** เครื่องจักรต้นทุนสูง: 2 การ์ด โรงโม่ / เครื่องจักรอื่น สลับเรียงตามยอด (ค่าเริ่มต้น) หรือต่อตัน
+ * มุมมองน้ำมัน: เรียงตามลิตร หรือลิตร/ตัน (เฉพาะเครื่องที่เติมน้ำมัน) */
 function TopMachines({
   data,
+  fuel,
   onOpen,
   onViewAll,
 }: {
   data: MachineMaintenance;
+  fuel: boolean;
   onOpen: (m: MmMachine) => void;
   /** เปิดรายการเครื่องและศูนย์ต้นทุนทั้งหมด (ค้นหาได้) */
   onViewAll: () => void;
 }) {
   const [by, setBy] = useState<"per_ton" | "amount">("amount");
+  const perTon = by === "per_ton";
+  const unit = fuel ? (perTon ? "ลิตร/ตัน" : "ลิตร") : perTon ? "บาท/ตัน" : "บาท";
+  const ratio = (m: MmMachine) => (fuel ? m.litres_per_ton : m.baht_per_ton);
   const value = (m: MmMachine) =>
-    by === "per_ton" ? (m.baht_per_ton ?? 0) : m.maintenance;
+    perTon ? (ratio(m) ?? 0) : fuel ? m.fuel_litres : m.maintenance;
+  const listOf = (r: MmRanking) =>
+    fuel ? (perTon ? r.litres_per_ton : r.litres) : r[by];
   return (
     <Section
       id="mm-top"
-      title="เครื่องจักรต้นทุนสูง · โรงโม่ / เครื่องจักรอื่น"
-      description="10 อันดับแรกตามค่าซ่อมบำรุง ไม่นับศูนย์ต้นทุน บาท/ตันคือค่าซ่อมของเครื่องหารด้วยตันผลิตของแห่ง กดชื่อเครื่องเพื่อเปิดรายงาน 12 เดือน"
+      title={
+        fuel
+          ? "เครื่องจักรใช้น้ำมันสูง · โรงโม่ / เครื่องจักรอื่น"
+          : "เครื่องจักรต้นทุนสูง · โรงโม่ / เครื่องจักรอื่น"
+      }
+      description={
+        fuel
+          ? "10 อันดับแรกตามลิตรน้ำมันเชื้อเพลิง ไม่นับศูนย์ต้นทุน ลิตร/ตันคือลิตรของเครื่องหารด้วยตันผลิตของแห่ง กดชื่อเครื่องเพื่อเปิดรายงาน 12 เดือน"
+          : "10 อันดับแรกตามค่าซ่อมบำรุง ไม่นับศูนย์ต้นทุน บาท/ตันคือค่าซ่อมของเครื่องหารด้วยตันผลิตของแห่ง กดชื่อเครื่องเพื่อเปิดรายงาน 12 เดือน"
+      }
     >
       <div className="flex flex-wrap items-center justify-end gap-2">
         <div className="inline-flex rounded-lg border p-0.5 text-sm">
           {(
             [
-              ["amount", "บาท"],
-              ["per_ton", "บาท/ตัน"],
+              ["amount", fuel ? "ลิตร" : "บาท"],
+              ["per_ton", fuel ? "ลิตร/ตัน" : "บาท/ตัน"],
             ] as const
           ).map(([k, label]) => (
             <button
@@ -1414,15 +2006,15 @@ function TopMachines({
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {RANK_GROUPS.map((g) => {
           const ranking = data.top_machines[g.key];
-          const list = ranking[by];
+          const list = listOf(ranking);
           const max = list.length ? value(list[0]) || 1 : 1;
           return (
             <ChartCard
               key={g.key}
               className={g.card}
               title={g.title}
-              description={`10 อันดับแรกจาก ${num(ranking.count, 0)} เครื่อง · ${by === "per_ton" ? g.perTon : "บาท"}`}
-              unit={by === "per_ton" ? "บาท/ตัน" : "บาท"}
+              description={`10 อันดับแรกจาก ${num(fuel ? ranking.fuel_count : ranking.count, 0)} เครื่อง${fuel ? "ที่เติมน้ำมัน" : ""} · ${perTon ? `${unit}ผลิตของแห่ง` : unit}`}
+              unit={unit}
               empty={list.length === 0}
               rows={[
                 [
@@ -1435,6 +2027,7 @@ function TopMachines({
                   "บาท/ตัน",
                   "น้ำมัน (บาท)",
                   "น้ำมัน (ลิตร)",
+                  "ลิตร/ตัน",
                 ],
                 ...list.map((m, i) => [
                   i + 1,
@@ -1446,6 +2039,7 @@ function TopMachines({
                   m.baht_per_ton,
                   m.fuel,
                   m.fuel_litres,
+                  m.litres_per_ton,
                 ]),
               ]}
             >
@@ -1459,9 +2053,7 @@ function TopMachines({
                   <span>#</span>
                   <span>เครื่องจักร · แห่ง</span>
                   <span className="hidden @md:block" />
-                  <span className="text-right">
-                    {by === "per_ton" ? "บาท/ตัน" : "บาท"}
-                  </span>
+                  <span className="text-right">{unit}</span>
                 </div>
                 <ol>
                   {list.map((m, i) => (
@@ -1525,21 +2117,19 @@ function TopMachines({
                         className="text-right font-semibold tabular-nums"
                         style={i < 3 ? { color: g.color } : undefined}
                         title={
-                          by === "per_ton"
-                            ? `ค่าซ่อม ${num(m.maintenance, 2)} บาท`
+                          perTon
+                            ? fuel
+                              ? `น้ำมัน ${num(m.fuel_litres, 2)} ลิตร`
+                              : `ค่าซ่อม ${num(m.maintenance, 2)} บาท`
                             : undefined
                         }
                       >
-                        {by === "per_ton" ? (
-                          m.baht_per_ton === null ? (
-                            <span className="text-xs font-normal text-muted-foreground">
-                              ยังไม่มียอดผลิต
-                            </span>
-                          ) : (
-                            num(m.baht_per_ton, 2)
-                          )
+                        {perTon && ratio(m) === null ? (
+                          <span className="text-xs font-normal text-muted-foreground">
+                            ยังไม่มียอดผลิต
+                          </span>
                         ) : (
-                          num(m.maintenance, 2)
+                          num(value(m), 2)
                         )}
                       </span>
                     </li>
