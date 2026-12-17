@@ -123,7 +123,9 @@ def test_monthly_report_compares_previous_month_and_last_year(fleet):
     assert (repair["value"], repair["prev"], repair["last_year"]) == (1000, 500, 2000)
     assert kpi(department(report), "fuel_rate")["value"] == 2
     # ลิงก์เปิด dashboard ด้วยตัวกรองเดียวกับรายงาน
-    assert report["url"] == "http://testserver/?company=C01&year=2026&month_from=10&month_to=10"
+    assert report["url"] == (
+        "http://testserver/maintenance?company=C01&year=2026&month_from=10&month_to=10"
+    )
     assert department(report)["url"].endswith("&car_dep=3")
 
 
@@ -234,7 +236,7 @@ def test_email_link_logs_in_matching_user_once(fleet):
     send_reports("weekly", today=MONDAY, now=datetime.now())
     body = mail.outbox[0].body
     token, next_url = AUTO_LOGIN.search(body).groups()
-    assert unquote(next_url).startswith("/?company=ALL&year=2026")
+    assert unquote(next_url).startswith("/maintenance?company=ALL&year=2026")
     assert "เข้าสู่ระบบให้อัตโนมัติในชื่อ somchai" in body
     assert "<b>somchai</b>" in mail.outbox[0].alternatives[0][0]
     # ลิงก์ใน PDF เป็นลิงก์ปกติ (PDF มักถูกส่งต่อ)

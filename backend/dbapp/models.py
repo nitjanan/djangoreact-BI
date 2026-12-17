@@ -117,6 +117,29 @@ class UserProfile(models.Model):
         return self.user.username
 
 
+class MachineGroup(models.Model):
+    """กลุ่มเครื่องจักร (ตาม Mockup Machine Maintenance) จาก webstock BaseMachineGroup
+
+    ผูกด้วย code (id ของ dashboard ไม่ต้องตรงกับ webstock) sync อัปเดตชื่อ/สี/ลำดับ
+    """
+
+    code = models.CharField(max_length=10, unique=True, verbose_name="รหัสกลุ่ม")
+    name = models.CharField(max_length=100, verbose_name="ชื่อกลุ่มเครื่องจักร")
+    color = models.CharField(max_length=7, blank=True, default="", verbose_name="สี")
+    sort_order = models.PositiveSmallIntegerField(default=0, verbose_name="ลำดับ")
+    is_rental = models.BooleanField(default=False, verbose_name="เครื่องเช่า")
+    is_machine = models.BooleanField(default=True, verbose_name="นับเป็นเครื่องจักร")
+
+    class Meta:
+        db_table = "machine_group"
+        ordering = ("sort_order", "id")
+        verbose_name = "กลุ่มเครื่องจักร"
+        verbose_name_plural = "กลุ่มเครื่องจักร"
+
+    def __str__(self):
+        return f"{self.code} {self.name}"
+
+
 class BaseCarType(models.Model):
     name = models.CharField(max_length=255, unique=True, verbose_name="ชื่อชนิดรถ/เครื่องจักร")
 
@@ -165,6 +188,10 @@ class BaseCar(models.Model):
     )
     car_type = models.ForeignKey(
         BaseCarType, on_delete=models.CASCADE, null=True, blank=True, verbose_name="ชนิดรถ/เครื่องจักร"
+    )
+    # จาก webstock BaseCar.machine_group
+    machine_group = models.ForeignKey(
+        MachineGroup, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="กลุ่มเครื่องจักร"
     )
     start_year = models.PositiveSmallIntegerField(
         blank=True, null=True, verbose_name="ปีที่เริ่มใช้งาน (ค.ศ.)"
@@ -955,6 +982,10 @@ class SummaryIssue(models.Model):
     branch_company = models.ForeignKey(BaseBranchCompany, on_delete=models.CASCADE)
     car = models.ForeignKey(BaseCar, on_delete=models.SET_NULL, null=True, blank=True)
     car_dep = models.ForeignKey(BaseCarDepartment, on_delete=models.SET_NULL, null=True, blank=True)
+    # รถ -> กลุ่มของรถ / ศูนย์ต้นทุน -> MachineGroupRemark (ตั้งค่าโดย refresh_machine_groups)
+    machine_group = models.ForeignKey(
+        MachineGroup, on_delete=models.SET_NULL, null=True, blank=True
+    )
     remark = models.CharField(max_length=255, blank=True, default="")
     kind = models.CharField(max_length=10, choices=IssueKind.choices)
     amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
@@ -966,6 +997,7 @@ class SummaryIssue(models.Model):
         ordering = ("summary_date", "branch_company_id")
         indexes = [
             models.Index(fields=["branch_company", "summary_date"], name="issue_branch_date_idx"),
+            models.Index(fields=["machine_group", "summary_date"], name="issue_group_date_idx"),
         ]
         verbose_name = "สรุปยอดเบิกพัสดุตามหมวด"
         verbose_name_plural = "สรุปยอดเบิกพัสดุตามหมวด"
@@ -987,6 +1019,9 @@ class IssueLine(models.Model):
     branch_company = models.ForeignKey(BaseBranchCompany, on_delete=models.CASCADE)
     car = models.ForeignKey(BaseCar, on_delete=models.SET_NULL, null=True, blank=True)
     car_dep = models.ForeignKey(BaseCarDepartment, on_delete=models.SET_NULL, null=True, blank=True)
+    machine_group = models.ForeignKey(
+        MachineGroup, on_delete=models.SET_NULL, null=True, blank=True
+    )
     remark = models.CharField(max_length=255, blank=True, default="")
     kind = models.CharField(max_length=10, choices=IssueKind.choices)
     docnum = models.CharField(max_length=30, blank=True, default="", verbose_name="เลขที่ใบเบิก")
@@ -1012,6 +1047,31 @@ class IssueLine(models.Model):
 
     def __str__(self):
         return f"{self.date} {self.docnum} {self.stkcod}"
+
+
+class MachineGroupRemark(models.Model):
+    """กลุ่มเครื่องจักรของศูนย์ต้นทุน (remark ในใบเบิกที่ไม่ผูกรถ) ต่อแห่ง
+
+    ข้อมูลเริ่มต้นจาก Mockup R6.4 ลงทะเบียนเครื่องนั้นใน webstock แล้ว ใบเบิกจะผูกรถ ไม่ใช้แถวนี้อีก
+    """
+
+    branch_company = models.ForeignKey(
+        BaseBranchCompany, on_delete=models.CASCADE, verbose_name="แห่ง"
+    )
+    remark = models.CharField(max_length=255, verbose_name="หมายเหตุในใบเบิก")
+    machine_group = models.ForeignKey(
+        MachineGroup, on_delete=models.CASCADE, verbose_name="กลุ่มเครื่องจักร"
+    )
+
+    class Meta:
+        db_table = "machine_group_remark"
+        ordering = ("branch_company_id", "remark")
+        unique_together = ("branch_company", "remark")
+        verbose_name = "กลุ่มเครื่องจักรของศูนย์ต้นทุน"
+        verbose_name_plural = "กลุ่มเครื่องจักรของศูนย์ต้นทุน"
+
+    def __str__(self):
+        return f"{self.branch_company_id} {self.remark} -> {self.machine_group_id}"
 
 
 class WeightCompanyMap(models.Model):

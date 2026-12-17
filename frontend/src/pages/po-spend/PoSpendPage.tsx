@@ -183,10 +183,13 @@ const GROUP_LABEL: Record<string, string> = { '': 'ทั้งปี', คร�
 export function PeriodPicker({
   data,
   onChange,
+  compact = false,
 }: {
   /** ใช้ได้กับทุกหน้าที่ backend ส่งปี/ช่วงเดือนแบบเดียวกับ /api/po-spend/ */
   data: Pick<PoSpend, 'year' | 'years' | 'month_from' | 'month_to' | 'last_month'>
   onChange: (year: number, from: number | null, to: number | null) => void
+  /** แถบตัวกรองแคบ (Machine Maintenance): ช่องเลือกเล็กลง ซ่อนคำว่า "ปี" (ยังอ่านได้ด้วยโปรแกรมอ่านหน้าจอ) */
+  compact?: boolean
 }) {
   const wholeYear = data.month_from === 1 && data.month_to === data.last_month
   const range = { from: data.month_from, to: data.month_to }
@@ -209,8 +212,12 @@ export function PeriodPicker({
   const inGroup = group ? PERIOD_OPTIONS.filter((o) => o.group === group) : []
 
   return (
-    <div role="group" aria-label="ช่วงเวลา" className="flex flex-wrap items-center gap-2 text-sm">
-      <span className="text-muted-foreground">ปี</span>
+    <div
+      role="group"
+      aria-label="ช่วงเวลา"
+      className={cn('flex items-center gap-2 text-sm', compact ? 'flex-wrap lg:flex-nowrap' : 'flex-wrap')}
+    >
+      <span className={compact ? 'sr-only' : 'text-muted-foreground'}>ปี</span>
       <Select
         value={String(data.year)}
         onValueChange={(v) => {
@@ -220,7 +227,7 @@ export function PeriodPicker({
           else onChange(y, range.from, range.to)
         }}
       >
-        <SelectTrigger className="w-24" aria-label="เลือกปี">
+        <SelectTrigger className={compact ? 'w-24 lg:w-20' : 'w-24'} aria-label="เลือกปี">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -249,7 +256,10 @@ export function PeriodPicker({
       </span>
       {inGroup.length > 0 && (
         <Select value={selected} onValueChange={pick}>
-          <SelectTrigger className="w-52" aria-label={`เลือก${GROUP_LABEL[group!]}`}>
+          <SelectTrigger
+            className={compact ? 'w-52 lg:w-36' : 'w-52'}
+            aria-label={`เลือก${GROUP_LABEL[group!]}`}
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

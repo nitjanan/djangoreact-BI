@@ -251,6 +251,23 @@ export type MmMonth = {
   maintenance: number
   tons: number
   baht_per_ton: number | null
+  /** น้ำมันเชื้อเพลิง (บาท / ลิตร) และลิตร/ตันของเดือน */
+  fuel: number
+  fuel_litres: number
+  litres_per_ton: number | null
+}
+/** โรงโม่ของ webweight ในแห่งหนึ่ง (id null = "ไม่ระบุโรงโม่": เครื่องที่ไม่ได้ผูก หรือผูกหลายโรง) */
+export type MmCrusher = {
+  id: string | null
+  name: string
+  tons: number | null
+  /** ตาชั่งมีข้อมูลครบพอ (อย่างน้อย 80% ของวันผลิต) จึงคิดต่อตันได้ */
+  scale_ok: boolean
+  machines: number
+  maintenance: number
+  fuel_litres: number
+  baht_per_ton: number | null
+  litres_per_ton: number | null
 }
 export type MmSite = {
   id: string
@@ -267,6 +284,10 @@ export type MmSite = {
   ton_source: 'mill' | 'sell'
   /** null = ไม่มียอดผลิต หรือไม่มียอดเบิก */
   baht_per_ton: number | null
+  /** ลิตรน้ำมันเชื้อเพลิง ÷ ตัน (null = ไม่มียอดผลิต หรือไม่ได้เติมน้ำมัน) */
+  litres_per_ton: number | null
+  /** ค่าซ่อมเครื่องกลุ่มโรงโม่แยกตามโรงโม่ที่ผูกไว้ (ว่าง = แห่งนี้ยังไม่ได้ผูกเครื่องกับโรงโม่) */
+  crushers: MmCrusher[]
   /** เหมืองย่อยที่ข้อมูลรวมอยู่ในแห่งนี้ (เช่น เสี่ยอ้อในทุ่งใหญ่) แยกได้แค่ตัน */
   sub_sites: {
     name: string
@@ -286,14 +307,20 @@ export type MmBusiness = {
   maintenance: number
   tons: number
   baht_per_ton: number | null
+  fuel_litres: number
+  litres_per_ton: number | null
 }
+/** กลุ่มเครื่องจักร (ตาม Mockup Machine Maintenance) เรียงตามลำดับของกลุ่ม */
+export type MachineGroupOption = { id: number; code: string; name: string; color: string }
+
 export type MmMachine = {
   car_id: number | null
   code: string
   name: string
   /** ไม่ผูกรถ (โรงซ่อม/ศูนย์ต้นทุน/รถที่ยังไม่ตั้งค่า) */
   is_cost_centre: boolean
-  car_dep: string | null
+  /** ชื่อกลุ่มเครื่องจักร (ตาม Mockup) */
+  machine_group: string | null
   site_id: string
   site_code: string
   site_name: string
@@ -302,9 +329,19 @@ export type MmMachine = {
   fuel_litres: number
   /** ค่าซ่อมของเครื่อง ÷ ตันผลิตของแห่ง (null = แห่งไม่มียอดผลิต) */
   baht_per_ton: number | null
+  /** ลิตรของเครื่อง ÷ ตันผลิตของแห่ง */
+  litres_per_ton: number | null
 }
-/** อันดับเครื่องจักรต้นทุนสูงของกลุ่มหนึ่ง (ไม่นับศูนย์ต้นทุน) */
-export type MmRanking = { amount: MmMachine[]; per_ton: MmMachine[]; count: number }
+/** อันดับเครื่องจักรต้นทุนสูงของกลุ่มหนึ่ง (ไม่นับศูนย์ต้นทุน)
+ * amount/per_ton = มุมมองค่าซ่อมบำรุง, litres/litres_per_ton = มุมมองน้ำมัน (เฉพาะเครื่องที่เติมน้ำมัน) */
+export type MmRanking = {
+  amount: MmMachine[]
+  per_ton: MmMachine[]
+  count: number
+  litres: MmMachine[]
+  litres_per_ton: MmMachine[]
+  fuel_count: number
+}
 export type MachineMaintenance = {
   year: number
   years: number[]
@@ -314,8 +351,8 @@ export type MachineMaintenance = {
   last_month: number
   partial_month: boolean
   kinds: { code: IssueKindCode; name: string }[]
-  car_deps: { id: number; name: string }[]
-  car_dep: number | null
+  machine_groups: MachineGroupOption[]
+  machine_group: number | null
   /** ประเภทยานพาหนะของเครื่องที่มียอดในช่วงนี้ (ศูนย์ต้นทุนไม่มีประเภท) */
   car_types: { id: number; name: string }[]
   car_type: number | null
@@ -325,6 +362,7 @@ export type MachineMaintenance = {
     fuel_litres: number
     tons: number
     baht_per_ton: number | null
+    litres_per_ton: number | null
   }
   businesses: MmBusiness[]
   sites: MmSite[]
@@ -340,11 +378,11 @@ export function useMachineMaintenance(
   year: number | null,
   monthFrom: number | null,
   monthTo: number | null,
-  carDep: number | null,
+  groupId: number | null,
   carType: number | null = null,
 ) {
   return useQuery({
-    queryKey: ['machine-maintenance', company, year, monthFrom, monthTo, carDep, carType] as const,
+    queryKey: ['machine-maintenance', company, year, monthFrom, monthTo, groupId, carType] as const,
     queryFn: async () =>
       (await unwrap(
         api.GET('/api/machine-maintenance/', {
@@ -354,7 +392,7 @@ export function useMachineMaintenance(
               ...(year ? { year } : {}),
               month_from: monthFrom,
               month_to: monthTo,
-              car_dep: carDep,
+              machine_group: groupId,
               car_type: carType,
             },
           },
@@ -370,7 +408,7 @@ export type MmMachineRow = {
   site_id: string
   car_id: number | null
   remark: string
-  car_dep_id: number | null
+  machine_group_id: number | null
   code: string
   name: string
   is_cost_centre: boolean
@@ -380,9 +418,10 @@ export type MmMachineRow = {
 }
 export type MmMachines = {
   machines: MmMachineRow[]
-  /** ทะเบียนเครื่องต่อแห่ง/กลุ่มเครื่องจักร */
-  fleet: { site_id: string; car_dep_id: number | null; count: number }[]
-  car_deps: { id: number; name: string }[]
+  /** จำนวนเครื่องต่อแห่ง/กลุ่มเครื่องจักร: เครื่องที่มีเอกสารที่แห่งนั้นใน 12 เดือนก่อนสิ้นช่วงที่ดู */
+  /** count = ทะเบียนเครื่องทั้งหมด, rented = เครื่องเช่าในจำนวนนั้น */
+  fleet: { site_id: string; machine_group_id: number | null; count: number; rented: number }[]
+  machine_groups: MachineGroupOption[]
 }
 
 export function useMmMachines(
@@ -390,7 +429,7 @@ export function useMmMachines(
   year: number | null,
   monthFrom: number | null,
   monthTo: number | null,
-  carDep: number | null,
+  groupId: number | null,
   carType: number | null = null,
 ) {
   return useQuery({
@@ -400,7 +439,7 @@ export function useMmMachines(
       year,
       monthFrom,
       monthTo,
-      carDep,
+      groupId,
       carType,
     ] as const,
     queryFn: async () =>
@@ -412,7 +451,7 @@ export function useMmMachines(
               ...(year ? { year } : {}),
               month_from: monthFrom,
               month_to: monthTo,
-              car_dep: carDep,
+              machine_group: groupId,
               car_type: carType,
             },
           },
@@ -423,18 +462,18 @@ export function useMmMachines(
   })
 }
 
-/** ทะเบียนข้อมูลเบิกพัสดุ: ยอดต่อเดือน/แห่ง/กลุ่มเครื่องจักร (car_dep_id null = ศูนย์ต้นทุน/ไม่ระบุกลุ่ม) */
+/** ทะเบียนข้อมูลเบิกพัสดุ: ยอดต่อเดือน/แห่ง/กลุ่มเครื่องจักร (machine_group_id null = ศูนย์ต้นทุน/ไม่ระบุกลุ่ม) */
 export type MmRegistry = {
   months: string[]
   rows: {
     month: string
     site_id: string
-    car_dep_id: number | null
+    machine_group_id: number | null
     amounts: Partial<Record<IssueKindCode, number>>
     fuel_litres: number
     lines: number
   }[]
-  car_deps: { id: number; name: string }[]
+  machine_groups: MachineGroupOption[]
 }
 
 export function useMmRegistry(
@@ -483,16 +522,16 @@ export type MmRegistryLine = {
   amount: number
 }
 
-/** บรรทัดใบเบิกของแห่งในเดือนหนึ่ง (carDep: null = ทุกกลุ่ม, 0 = ศูนย์ต้นทุน/ไม่ระบุกลุ่ม) */
+/** บรรทัดใบเบิกของแห่งในเดือนหนึ่ง (groupId: null = ทุกกลุ่ม, 0 = ศูนย์ต้นทุน/ไม่ระบุกลุ่ม) */
 export function useMmRegistryLines(
-  key: { site: string; month: string; carDep: number | null; carType: number | null } | null,
+  key: { site: string; month: string; groupId: number | null; carType: number | null } | null,
 ) {
   return useQuery({
     queryKey: [
       'machine-maintenance-registry-lines',
       key?.site,
       key?.month,
-      key?.carDep,
+      key?.groupId,
       key?.carType,
     ] as const,
     queryFn: async () =>
@@ -502,7 +541,7 @@ export function useMmRegistryLines(
             query: {
               site: key!.site,
               month: key!.month,
-              car_dep: key!.carDep,
+              machine_group: key!.groupId,
               car_type: key!.carType,
             },
           },
@@ -534,6 +573,8 @@ export type MachineReport = {
     code: string
     name: string
     car_dep: string | null
+    /** กลุ่มเครื่องจักร (ตาม Mockup) */
+    machine_group: string | null
   } | null
   remark: string
   /** 12 เดือน "YYYY-MM" */
@@ -590,9 +631,14 @@ export type MachineMoves = {
 
 export type MachineRef = { site: string; car: number | null; remark: string }
 
-export function useMachineReport(ref: MachineRef | null, end: string | null) {
+/** end = เดือนสุดท้าย (null = เดือนล่าสุดที่มีข้อมูล), start = เดือนแรก (null = 12 เดือนจนถึง end) */
+export function useMachineReport(
+  ref: MachineRef | null,
+  end: string | null,
+  start: string | null = null,
+) {
   return useQuery({
-    queryKey: ['machine-report', ref?.site, ref?.car, ref?.remark, end] as const,
+    queryKey: ['machine-report', ref?.site, ref?.car, ref?.remark, end, start] as const,
     queryFn: async () =>
       (await unwrap(
         api.GET('/api/machine-maintenance/machine-report/', {
@@ -602,6 +648,7 @@ export function useMachineReport(ref: MachineRef | null, end: string | null) {
               car: ref!.car,
               ...(ref!.car ? {} : { remark: ref!.remark }),
               end,
+              start,
             },
           },
         }),

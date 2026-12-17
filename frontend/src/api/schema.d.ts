@@ -260,7 +260,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description รายงานเครื่องจักร: บรรทัดใบเบิกของเครื่องเดียวย้อนหลัง 12 เดือน */
+        /** @description รายงานเครื่องจักร: บรรทัดใบเบิกของเครื่องเดียว 12 เดือนย้อนหลัง หรือช่วง start–end ที่เลือก */
         get: operations["machine_maintenance_machine_report_retrieve"];
         put?: never;
         post?: never;
@@ -2499,12 +2499,12 @@ export interface operations {
     machine_maintenance_retrieve: {
         parameters: {
             query: {
-                /** @description กลุ่มเครื่องจักร (BaseCarDepartment.id) */
-                car_dep?: number | null;
                 /** @description ประเภทยานพาหนะ (BaseCarType.id) */
                 car_type?: number | null;
                 /** @description รหัสบริษัท (BaseBranchCompany.code) หรือ "ALL" */
                 company: string;
+                /** @description กลุ่มเครื่องจักร (MachineGroup.id) */
+                machine_group?: number | null;
                 month_from?: number | null;
                 month_to?: number | null;
                 year?: number;
@@ -2538,6 +2538,8 @@ export interface operations {
                 remark?: string;
                 /** @description BaseBranchCompany.id ของแห่ง */
                 site: string;
+                /** @description เดือนแรกของรายงาน YYYY-MM (ว่าง = 12 เดือนจนถึง end) ไม่เกิน 12 เดือน */
+                start?: string | null;
             };
             header?: never;
             path?: never;
@@ -2560,12 +2562,12 @@ export interface operations {
     machine_maintenance_machines_retrieve: {
         parameters: {
             query: {
-                /** @description กลุ่มเครื่องจักร (BaseCarDepartment.id) */
-                car_dep?: number | null;
                 /** @description ประเภทยานพาหนะ (BaseCarType.id) */
                 car_type?: number | null;
                 /** @description รหัสบริษัท (BaseBranchCompany.code) หรือ "ALL" */
                 company: string;
+                /** @description กลุ่มเครื่องจักร (MachineGroup.id) */
+                machine_group?: number | null;
                 month_from?: number | null;
                 month_to?: number | null;
                 year?: number;
@@ -2620,12 +2622,12 @@ export interface operations {
     machine_maintenance_registry_retrieve: {
         parameters: {
             query: {
-                /** @description กลุ่มเครื่องจักร (BaseCarDepartment.id) */
-                car_dep?: number | null;
                 /** @description ประเภทยานพาหนะ (BaseCarType.id) */
                 car_type?: number | null;
                 /** @description รหัสบริษัท (BaseBranchCompany.code) หรือ "ALL" */
                 company: string;
+                /** @description กลุ่มเครื่องจักร (MachineGroup.id) */
+                machine_group?: number | null;
                 month_from?: number | null;
                 month_to?: number | null;
                 year?: number;
@@ -2651,10 +2653,10 @@ export interface operations {
     machine_maintenance_registry_lines_retrieve: {
         parameters: {
             query: {
-                /** @description กลุ่มเครื่องจักร (ว่าง = ทุกกลุ่ม, 0 = ศูนย์ต้นทุน/ไม่ระบุกลุ่ม) */
-                car_dep?: number | null;
                 /** @description ประเภทยานพาหนะ (BaseCarType.id) */
                 car_type?: number | null;
+                /** @description กลุ่มเครื่องจักร (ว่าง = ทุกกลุ่ม, 0 = ยังไม่ระบุกลุ่ม) */
+                machine_group?: number | null;
                 /** @description เดือน YYYY-MM */
                 month: string;
                 /** @description BaseBranchCompany.id ของแห่ง */

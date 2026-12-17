@@ -172,14 +172,14 @@ export type ExecArgs = {
   siteIds: string[]
   mode: 'full' | 'overview'
   filterText: string
-  carDep: number | null
+  groupId: number | null
 }
 
 export const pdfFileName = () => `รายงานการซ่อมบำรุงเครื่องจักร_${todayText().replace(/\//g, '-')}.pdf`
 
 /** เอกสาร HTML ของรายงาน: #source = บล็อกต้นฉบับแยกตามส่วน (ภาพรวม / รายแห่ง) รอจัดลงแผ่นใน #pages */
-export function buildExecutiveHtml({ data, reg, siteIds, mode, filterText, carDep }: ExecArgs) {
-  const rows = reg.rows.filter((r) => carDep === null || r.car_dep_id === carDep)
+export function buildExecutiveHtml({ data, reg, siteIds, mode, filterText, groupId }: ExecArgs) {
+  const rows = reg.rows.filter((r) => groupId === null || r.machine_group_id === groupId)
   const sites = data.sites
     .filter((s) => siteIds.includes(s.id))
     .map((s) => {
@@ -310,8 +310,8 @@ export function paginate(doc: Document) {
   sheets.forEach((sheet, i) => {
     const foot = doc.createElement('div')
     foot.className = 'pfoot'
+    // ช่องซ้ายเว้นว่าง ให้เลขหน้าชิดขวาเหมือนเดิม (justify-content: space-between)
     const a = doc.createElement('span')
-    a.textContent = 'Developed by Wacharobon Kamnoedkaew · Accounting Analyst'
     const b = doc.createElement('span')
     b.textContent = `หน้า ${i + 1} / ${sheets.length}`
     foot.append(a, b)

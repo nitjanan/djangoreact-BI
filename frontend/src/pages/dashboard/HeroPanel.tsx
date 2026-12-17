@@ -283,7 +283,7 @@ export function HeroPanel({
               <Button
                 onClick={onSync}
                 disabled={syncing}
-                title="ค่าซ่อม น้ำมัน ชั่วโมงทำงาน ใบแจ้งซ่อม และยอด PO (หน้า Mine PO Spend) จาก webstock ตั้งแต่ 1 ม.ค. 2026"
+                title="ค่าซ่อม น้ำมัน ชั่วโมงทำงาน ใบแจ้งซ่อม ยอด PO (หน้า Mine PO Spend) และยอดเบิกพัสดุ (หน้า Machine Maintenance) จาก webstock ตั้งแต่ 1 ม.ค. 2026"
                 className="bg-signal text-signal-foreground hover:bg-signal/90"
               >
                 {syncing ? <Loader2 className="animate-spin" /> : <Download />}
@@ -292,7 +292,7 @@ export function HeroPanel({
               <Button
                 onClick={onSyncWeight}
                 disabled={syncingWeight}
-                title="ข้อมูลผลิตของโรงโม่ทั้งหมดตั้งแต่ 1 ม.ค. 2026 จาก webweight (ใช้เวลานาน)"
+                title="ข้อมูลผลิตของโรงโม่ และตันโรงโม่/ตันรายรถ (หน้า Machine Maintenance) ทั้งหมดตั้งแต่ 1 ม.ค. 2026 จาก webweight (ใช้เวลานาน)"
                 className="bg-signal text-signal-foreground hover:bg-signal/90"
               >
                 {syncingWeight ? (

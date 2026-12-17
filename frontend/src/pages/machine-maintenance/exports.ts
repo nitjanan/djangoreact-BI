@@ -33,7 +33,7 @@ import {
   type TableRow,
 } from '@/lib/excel-report'
 
-import { COST_CENTRE, MAINTENANCE_KINDS, monthLabel } from './shared'
+import { COST_CENTRE, MAINTENANCE_KINDS, NO_GROUP, monthLabel } from './shared'
 
 type RegRow = MmRegistry['rows'][number]
 
@@ -87,9 +87,9 @@ const kindText = (k: IssueKindCode) => (k === 'parts' || k === 'service' ? 'ค�
 
 export function groupStats(reg: MmRegistry, rows: RegRow[]) {
   const map = new Map<number | null, RegRow[]>()
-  for (const r of rows) map.set(r.car_dep_id, [...(map.get(r.car_dep_id) ?? []), r])
+  for (const r of rows) map.set(r.machine_group_id, [...(map.get(r.machine_group_id) ?? []), r])
   const name = (id: number | null) =>
-    id === null ? COST_CENTRE : (reg.car_deps.find((d) => d.id === id)?.name ?? `กลุ่ม #${id}`)
+    id === null ? NO_GROUP : (reg.machine_groups.find((d) => d.id === id)?.name ?? `กลุ่ม #${id}`)
   return [...map.entries()]
     .map(([id, rs]) => ({ label: name(id), st: stats(rs) }))
     .sort((a, b) => maintenanceOf(b.st) + b.st.fuel - (maintenanceOf(a.st) + a.st.fuel))
@@ -109,7 +109,7 @@ export async function exportExecutive({
   siteIds,
   mode,
   filterText,
-  carDep,
+  groupId,
 }: {
   data: MachineMaintenance
   reg: MmRegistry
@@ -117,12 +117,12 @@ export async function exportExecutive({
   /** full = ภาพรวม + ชีทรายแห่ง, overview = ภาพรวมอย่างเดียว */
   mode: 'full' | 'overview'
   filterText: string
-  carDep: number | null
+  groupId: number | null
 }) {
   const wb = await newWorkbook()
   const SUMMARY = 'สรุปผู้บริหาร'
   const used = new Set([SUMMARY])
-  const rows = reg.rows.filter((r) => carDep === null || r.car_dep_id === carDep)
+  const rows = reg.rows.filter((r) => groupId === null || r.machine_group_id === groupId)
   const sites = data.sites
     .filter((s) => siteIds.includes(s.id))
     .map((s) => {
@@ -352,7 +352,7 @@ export async function exportMachineReport(data: MachineReport) {
   const meta: [string, string][] = [
     ['เครื่อง', machine],
     ['สถานประกอบการ', site],
-    ['กลุ่มเครื่องจักร', data.car ? (data.car.car_dep ?? 'ไม่ระบุกลุ่มเครื่องจักร') : COST_CENTRE],
+    ['กลุ่มเครื่องจักร', data.car ? (data.car.machine_group ?? NO_GROUP) : COST_CENTRE],
     ['ช่วงรายงาน', `${monthFull(months[0])} – ${monthFull(months.at(-1)!)}`],
     [
       'หมายเหตุ',

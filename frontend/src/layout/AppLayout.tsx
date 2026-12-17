@@ -33,12 +33,12 @@ import { useCurrentUser } from './RequireAuth'
 
 // เมนูตามแท็บที่ admin เปิดให้ผู้ใช้เห็น (BaseVisible) — เพิ่มหน้าใหม่ที่นี่
 const MENU = [
-  { tab: 'Maintenance', label: 'Maintenance', to: '/', icon: Wrench },
+  // หน้าแรก: ค่าซ่อมบำรุงต่อแห่ง + บาท/ตัน (ยอดเบิกจาก Stock, ตันจากระบบชั่ง)
+  { tab: 'Maintenance', label: 'Machine Maintenance', to: '/', icon: Cog },
+  { tab: 'Maintenance', label: 'Maintenance', to: '/maintenance', icon: Wrench },
   { tab: 'Maintenance', label: 'Mills', to: '/mills', icon: Factory },
   // ยอด PO ของเหมือง: ผู้ใช้กลุ่มเดียวกับ Maintenance
   { tab: 'Maintenance', label: 'Mine PO Spend', to: '/po-spend', icon: ReceiptText },
-  // ค่าซ่อมบำรุงต่อแห่ง + บาท/ตัน (ยอดเบิกจาก Stock, ตันจากระบบชั่ง)
-  { tab: 'Maintenance', label: 'Machine Maintenance', to: '/machine-maintenance', icon: Cog },
 ]
 
 export function AppLayout() {
@@ -142,7 +142,7 @@ export function AppLayout() {
       </Sidebar>
 
       <SidebarInset className="min-w-0">
-        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-3 border-b bg-card/95 px-4 backdrop-blur md:px-6">
+        <header data-app-header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-3 border-b bg-card/95 px-4 backdrop-blur md:px-6">
           <SidebarTrigger className="-ml-1.5" aria-label="เปิด/ปิดเมนู" />
           <Separator orientation="vertical" className="data-[orientation=vertical]:h-5" />
           <CompanyTabs />

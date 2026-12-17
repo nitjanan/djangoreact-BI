@@ -913,11 +913,11 @@ class PoSpendQuerySerializer(serializers.Serializer):
 
 
 class MachineMaintenanceQuerySerializer(PoSpendQuerySerializer):
-    car_dep = serializers.IntegerField(
+    machine_group = serializers.IntegerField(
         required=False,
         allow_null=True,
         default=None,
-        help_text="กลุ่มเครื่องจักร (BaseCarDepartment.id)",
+        help_text="กลุ่มเครื่องจักร (MachineGroup.id)",
     )
     car_type = serializers.IntegerField(
         required=False,
@@ -930,12 +930,12 @@ class MachineMaintenanceQuerySerializer(PoSpendQuerySerializer):
 class RegistryLinesQuerySerializer(serializers.Serializer):
     site = serializers.CharField(max_length=20, help_text="BaseBranchCompany.id ของแห่ง")
     month = serializers.RegexField(r"^\d{4}-(0[1-9]|1[0-2])$", help_text="เดือน YYYY-MM")
-    car_dep = serializers.IntegerField(
+    machine_group = serializers.IntegerField(
         required=False,
         allow_null=True,
         default=None,
         min_value=0,
-        help_text="กลุ่มเครื่องจักร (ว่าง = ทุกกลุ่ม, 0 = ศูนย์ต้นทุน/ไม่ระบุกลุ่ม)",
+        help_text="กลุ่มเครื่องจักร (ว่าง = ทุกกลุ่ม, 0 = ยังไม่ระบุกลุ่ม)",
     )
     car_type = serializers.IntegerField(
         required=False,
@@ -959,6 +959,13 @@ class MachineReportQuerySerializer(serializers.Serializer):
         allow_null=True,
         default=None,
         help_text="เดือนสุดท้ายของรายงาน YYYY-MM (ว่าง = เดือนล่าสุดที่มีข้อมูล)",
+    )
+    start = serializers.RegexField(
+        r"^\d{4}-\d{2}$",
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="เดือนแรกของรายงาน YYYY-MM (ว่าง = 12 เดือนจนถึง end) ไม่เกิน 12 เดือน",
     )
 
     def validate(self, attrs):

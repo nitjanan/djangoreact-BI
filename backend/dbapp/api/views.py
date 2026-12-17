@@ -287,7 +287,7 @@ class MachineMaintenanceView(APIView):
                 params.get("year"),
                 month_from=params["month_from"],
                 month_to=params["month_to"],
-                car_dep=params["car_dep"],
+                machine_group=params["machine_group"],
                 car_type=params["car_type"],
             )
         except CompanyAccessDenied as exc:
@@ -310,7 +310,7 @@ class MachineMaintenanceMachinesView(APIView):
                 params.get("year"),
                 month_from=params["month_from"],
                 month_to=params["month_to"],
-                car_dep=params["car_dep"],
+                machine_group=params["machine_group"],
                 car_type=params["car_type"],
             )
         except CompanyAccessDenied as exc:
@@ -333,7 +333,7 @@ class MachineMaintenanceRegistryView(APIView):
                 params.get("year"),
                 month_from=params["month_from"],
                 month_to=params["month_to"],
-                car_dep=params["car_dep"],
+                machine_group=params["machine_group"],
                 car_type=params["car_type"],
             )
         except CompanyAccessDenied as exc:
@@ -354,7 +354,7 @@ class MachineMaintenanceRegistryLinesView(APIView):
                 request.user,
                 params["site"],
                 params["month"],
-                params["car_dep"],
+                params["machine_group"],
                 params["car_type"],
             )
         except CompanyAccessDenied as exc:
@@ -363,7 +363,7 @@ class MachineMaintenanceRegistryLinesView(APIView):
 
 
 class MachineReportView(APIView):
-    """รายงานเครื่องจักร: บรรทัดใบเบิกของเครื่องเดียวย้อนหลัง 12 เดือน"""
+    """รายงานเครื่องจักร: บรรทัดใบเบิกของเครื่องเดียว 12 เดือนย้อนหลัง หรือช่วง start–end ที่เลือก"""
 
     @extend_schema(parameters=[s.MachineReportQuerySerializer], responses=OpenApiTypes.OBJECT)
     def get(self, request):
@@ -372,7 +372,12 @@ class MachineReportView(APIView):
         params = query.validated_data
         try:
             data = build_machine_report(
-                request.user, params["site"], params["car"], params["remark"], params["end"]
+                request.user,
+                params["site"],
+                params["car"],
+                params["remark"],
+                params["end"],
+                start_month=params["start"],
             )
         except CompanyAccessDenied as exc:
             raise PermissionDenied("คุณไม่มีสิทธิ์ดูข้อมูลของบริษัทนี้") from exc

@@ -164,3 +164,9 @@
 .chart-flash {
   animation: chart-flash 1.8s ease-out;
 }
+
+/* โหมดนำเสนอ (หน้า Machine Maintenance): ซ่อนเมนูด้านข้างและแถบบนของแอป ให้เนื้อหาเต็มจอ */
+html[data-presenting] [data-slot="sidebar"],
+html[data-presenting] [data-app-header] {
+  display: none;
+}

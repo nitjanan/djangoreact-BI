@@ -56,14 +56,16 @@ export function MachineGroupCompare({
   if (!machines) return <Skeleton className="h-72 w-full rounded-xl" />;
 
   const fleetOf = (site: string, dep: number) =>
-    machines.fleet.find((f) => f.site_id === site && f.car_dep_id === dep)
-      ?.count ?? 0;
+    machines.fleet.find((f) => f.site_id === site && f.machine_group_id === dep);
   const depSize = new Map<number, number>();
   for (const f of machines.fleet) {
-    if (f.car_dep_id)
-      depSize.set(f.car_dep_id, (depSize.get(f.car_dep_id) ?? 0) + f.count);
+    if (f.machine_group_id)
+      depSize.set(
+        f.machine_group_id,
+        (depSize.get(f.machine_group_id) ?? 0) + f.count,
+      );
   }
-  const options = machines.car_deps
+  const options = machines.machine_groups
     .filter((d) => depSize.get(d.id))
     .sort((a, b) => (depSize.get(b.id) ?? 0) - (depSize.get(a.id) ?? 0));
   const dep = options.find((d) => d.id === picked)?.id ?? options[0]?.id;
@@ -71,7 +73,7 @@ export function MachineGroupCompare({
 
   const rows = data.sites.map((s) => {
     const ms = machines.machines.filter(
-      (m) => m.site_id === s.id && m.car_dep_id === dep,
+      (m) => m.site_id === s.id && m.machine_group_id === dep,
     );
     const amount = ms.reduce(
       (t, m) =>
@@ -87,7 +89,16 @@ export function MachineGroupCompare({
         ? m.fuel_litres > 0
         : MAINTENANCE_KINDS.some((k) => (m.amounts[k] ?? 0) > 0),
     ).length;
-    return { site: s, n: fleetOf(s.id, dep), used, amount, litres };
+    const fleet = fleetOf(s.id, dep);
+    return {
+      site: s,
+      n: fleet?.count ?? 0,
+      // เครื่องเช่าในจำนวนเครื่อง (ตาม Mockup แสดง "(เช่า n)")
+      rented: fleet?.rented ?? 0,
+      used,
+      amount,
+      litres,
+    };
   });
   const value = (r: (typeof rows)[number]) => (fuel ? r.litres : r.amount);
   const per = (r: (typeof rows)[number]) => (r.n ? value(r) / r.n : 0);
@@ -95,24 +106,27 @@ export function MachineGroupCompare({
   const total = rows.reduce(
     (t, r) => ({
       n: t.n + r.n,
+      rented: t.rented + r.rented,
       used: t.used + r.used,
       amount: t.amount + r.amount,
       litres: t.litres + r.litres,
     }),
-    { n: 0, used: 0, amount: 0, litres: 0 },
+    { n: 0, rented: 0, used: 0, amount: 0, litres: 0 },
   );
   const head = fuel
     ? ["จำนวนเครื่อง", "เติมน้ำมัน", "ลิตร", "บาท", "ลิตร/เครื่อง", "บาท/ลิตร"]
     : ["จำนวนเครื่อง", "มีค่าซ่อม", "ยอดรวม (บาท)", "เฉลี่ยต่อเครื่อง (บาท)"];
   const cells = (r: {
     n: number;
+    rented: number;
     used: number;
     amount: number;
     litres: number;
-  }) =>
-    fuel
+  }) => {
+    const count = `${num(r.n, 0)}${r.rented ? ` (เช่า ${num(r.rented, 0)})` : ""}`;
+    return fuel
       ? [
-          num(r.n, 0),
+          count,
           num(r.used, 0),
           num(r.litres, 2),
           num(r.amount, 2),
@@ -120,18 +134,19 @@ export function MachineGroupCompare({
           r.litres ? num(r.amount / r.litres, 2) : "—",
         ]
       : [
-          num(r.n, 0),
+          count,
           num(r.used, 0),
           num(r.amount, 2),
           r.n ? num(r.amount / r.n, 2) : "—",
         ];
+  };
   const depLabel = options.find((d) => d.id === dep)?.name ?? "";
 
   return (
     <Section
       id="mm-compare"
       title="เทียบกลุ่มเครื่องจักรข้ามแห่ง"
-      description={`${fuel ? "ลิตรน้ำมันเชื้อเพลิง" : "ค่าซ่อมบำรุง (ไม่รวมน้ำมัน)"}ต่อเครื่อง เทียบกลุ่มเครื่องจักรเดียวกันระหว่างแห่ง จำนวนเครื่องนับจากทะเบียนเครื่องรวมกับเครื่องที่มีรายการเบิก กดแห่งเพื่อดูรายเครื่อง`}
+      description={`${fuel ? "ลิตรน้ำมันเชื้อเพลิง" : "ค่าซ่อมบำรุง (ไม่รวมน้ำมัน)"}ต่อเครื่อง เทียบกลุ่มเครื่องจักรเดียวกันระหว่างแห่ง จำนวนเครื่องนับเครื่องที่มีใบเบิกหรือค่าซ่อมที่แห่งนั้นใน 12 เดือนก่อนสิ้นช่วงที่ดู (เครื่องที่ย้ายแห่งหรือเลิกใช้ไม่ถูกนับ) กดแห่งเพื่อดูรายเครื่อง`}
     >
       <ChartCard
         title={`${depLabel} · ${fuel ? "ลิตร/เครื่อง" : "บาท/เครื่อง"}`}
@@ -151,10 +166,11 @@ export function MachineGroupCompare({
           </select>
         }
         rows={[
-          ["แห่ง", ...head],
+          ["แห่ง", head[0], "เครื่องเช่า", ...head.slice(1)],
           ...rows.map((r) => [
             r.site.name,
             r.n,
+            r.rented,
             r.used,
             ...(fuel
               ? [

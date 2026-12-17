@@ -21,6 +21,7 @@ from dbapp.models import (
     BaseCarType,
     BaseRepairType,
     IssueLine,
+    MachineGroup,
     SummaryCarDep,
     SummaryCarJob,
     SummaryIssue,
@@ -38,6 +39,7 @@ from dbapp.models import (
 )
 
 from .external_api import get_api_data, get_base_url
+from .machine_group import refresh_machine_groups
 from .maintenance_stage import job_stage
 from .repair_doc_parts import save_parts
 
@@ -81,9 +83,46 @@ def _sync_simple_base(model, path, build_defaults):
 CAR_DETAIL_FIELDS = ("start_year", "brand", "car_model")
 
 
+def sync_machine_groups():
+    """กลุ่มเครื่องจักรของ webstock ผูกด้วย code คืน {id ฝั่ง webstock: id ของ dashboard}
+
+    webstock รุ่นเก่ายังไม่มี API นี้ -> {} (รถคงกลุ่มเดิมไว้)
+    """
+    data = get_api_data(f"{get_base_url()}/exp/basemachinegroup/api/")
+    mapping = {}
+    for item in data or []:
+        group, _ = MachineGroup.objects.update_or_create(
+            code=item["code"],
+            defaults={
+                f: item[f]
+                for f in ("name", "color", "sort_order", "is_rental", "is_machine")
+                if f in item
+            },
+        )
+        mapping[item["id"]] = group.id
+    return mapping
+
+
+def _car_defaults(item, groups):
+    defaults = {
+        "code": item.get("code"),
+        "name": item["name"],
+        "car_dep_id": item["car_dep"],
+        "car_type_id": item["car_type"],
+        # webstock รุ่นเก่ายังไม่ส่ง 3 ช่องนี้ ถ้าไม่มี key ให้คงค่าเดิมไว้ ไม่เขียนทับเป็นค่าว่าง
+        **{f: item[f] for f in CAR_DETAIL_FIELDS if f in item},
+    }
+    # กลุ่มเครื่องจักร: ส่งมาและรู้จักกลุ่มแล้วเท่านั้น (ไม่มี key / sync กลุ่มไม่ได้ = คงค่าเดิม)
+    if "machine_group" in item and (item["machine_group"] is None or groups):
+        defaults["machine_group_id"] = groups.get(item["machine_group"])
+    return defaults
+
+
 def sync_base_data():
     # summary มี FK ไป base ต้องโหลด base ก่อนเสมอ
+    groups = sync_machine_groups()
     return {
+        "machine_group": bool(groups),
         "car_type": _sync_simple_base(
             BaseCarType, "/exp/basecartype/api/", lambda i: {"name": i["name"]}
         ),
@@ -96,14 +135,7 @@ def sync_base_data():
         "car": _sync_simple_base(
             BaseCar,
             "/exp/basecar/api/",
-            lambda i: {
-                "code": i.get("code"),
-                "name": i["name"],
-                "car_dep_id": i["car_dep"],
-                "car_type_id": i["car_type"],
-                # webstock รุ่นเก่ายังไม่ส่ง 3 ช่องนี้ ถ้าไม่มี key ให้คงค่าเดิมไว้ ไม่เขียนทับเป็นค่าว่าง
-                **{f: i[f] for f in CAR_DETAIL_FIELDS if f in i},
-            },
+            lambda i: _car_defaults(i, groups),
         ),
     }
 
@@ -662,6 +694,8 @@ def sync_summary(start_date, end_date):
         "po_spend": _safe_step("po_spend", sync_po_spend, start_date, end_date),
         "issue": _safe_step("issue", sync_issue, start_date, end_date),
         "issue_lines": _safe_step("issue_lines", sync_issue_lines, start_date, end_date),
+        # หลังยอดเบิกและทะเบียนรถ (run_daily_sync / run_full_sync sync base ก่อน summary)
+        "machine_group": _safe_step("machine_group", refresh_machine_groups),
     }
 
 
