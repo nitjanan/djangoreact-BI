@@ -66,7 +66,7 @@ export default function CarHistoryPage() {
   const history = useCarHistory(Number(carId), company)
   const data = history.data
 
-  const back = () => (window.history.length > 1 ? navigate(-1) : navigate('/'))
+  const back = () => (window.history.length > 1 ? navigate(-1) : navigate('/maintenance'))
 
   return (
     <main className="mx-auto grid w-full max-w-[1400px] grid-cols-1 gap-8 p-4 md:p-6">

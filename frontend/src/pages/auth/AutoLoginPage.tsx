@@ -10,11 +10,16 @@ import { AuthShell } from './AuthShell'
 /** รับเฉพาะ path ภายในเว็บ (กันลิงก์พาไปเว็บอื่น) — ตรงกับ safe_next ฝั่ง backend */
 function safeNext(value: string | null) {
   if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return '/'
+  // อีเมลรายงานรุ่นก่อนชี้ไปหน้าแรก "/?company=..&month_from=.." ซึ่งตอนนั้นเป็นหน้า Maintenance
+  // ตอนนี้หน้าแรกเป็น Machine Maintenance แล้ว ส่งต่อไป /maintenance (อีเมลใหม่ชี้ /maintenance ตรง ๆ)
+  if (value.startsWith('/?') && new URLSearchParams(value.slice(2)).has('month_from')) {
+    return `/maintenance${value.slice(1)}`
+  }
   return value
 }
 
 /**
- * ลิงก์ในอีเมลรายงาน: /auto-login?token=...&next=/?company=...
+ * ลิงก์ในอีเมลรายงาน: /auto-login?token=...&next=/maintenance?company=...
  * login ด้วย POST จากหน้านี้ (ไม่ใช่ตอนเปิดลิงก์) ระบบสแกนลิงก์ของอีเมลจึงใช้ token ไม่ได้
  */
 export function AutoLoginPage() {

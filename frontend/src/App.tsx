@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Suspense, lazy } from 'react'
-import { Navigate, RouterProvider, createBrowserRouter } from 'react-router'
+import { Navigate, RouterProvider, createBrowserRouter, useLocation } from 'react-router'
 
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -15,6 +15,12 @@ const CarHistoryPage = lazy(() => import('@/pages/car/CarHistoryPage'))
 const PoSpendPage = lazy(() => import('@/pages/po-spend/PoSpendPage'))
 const MillsPage = lazy(() => import('@/pages/mills/MillsPage'))
 const MachineMaintenancePage = lazy(() => import('@/pages/machine-maintenance/MachineMaintenancePage'))
+
+/** ที่อยู่เดิมของ Machine Maintenance (bookmark) -> หน้าแรก พร้อมตัวกรองเดิม */
+function OldMachineMaintenance() {
+  const { search } = useLocation()
+  return <Navigate to={`/${search}`} replace />
+}
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -36,7 +42,17 @@ const router = createBrowserRouter([
         element: <AppLayout />,
         children: [
           {
+            // หน้าแรก: ค่าซ่อมบำรุงต่อแห่ง/เครื่องจักร + บาท/ตัน (webstock + webweight) /?company=&year=
             index: true,
+            element: (
+              <Suspense>
+                <MachineMaintenancePage />
+              </Suspense>
+            ),
+          },
+          {
+            // ค่าซ่อม/น้ำมัน/ชั่วโมงงานรายแผนก (หน้า Maintenance เดิมที่เคยเป็นหน้าแรก)
+            path: 'maintenance',
             element: (
               <Suspense>
                 <DashboardPage />
@@ -61,15 +77,7 @@ const router = createBrowserRouter([
               </Suspense>
             ),
           },
-          {
-            // ค่าซ่อมบำรุงต่อแห่ง/เครื่องจักร + บาท/ตัน (webstock + webweight) /machine-maintenance?company=&year=
-            path: 'machine-maintenance',
-            element: (
-              <Suspense>
-                <MachineMaintenancePage />
-              </Suspense>
-            ),
-          },
+          { path: 'machine-maintenance', element: <OldMachineMaintenance /> },
           {
             // ประวัติรถรายคัน: /car/<car_id>?company=<branch_company_id>
             path: 'car/:carId',

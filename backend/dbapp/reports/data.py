@@ -239,7 +239,9 @@ def build_department(dep, period, company_ids, now):
 
 
 def dashboard_url(period, company_code, car_dep=None, whole_year=False):
-    """ลิงก์หน้า dashboard ที่ตั้งตัวกรองตรงกับรายงาน (ยังไม่ login จะไปหน้า login แล้วกลับมาที่นี่)
+    """ลิงก์หน้า Maintenance ที่ตั้งตัวกรองตรงกับรายงาน (ยังไม่ login จะไปหน้า login แล้วกลับมาที่นี่)
+
+    หน้าแรก "/" เป็น Machine Maintenance แล้ว หน้า Maintenance อยู่ที่ /maintenance
 
     whole_year: ต้นปีถึงเดือนของรายงาน (ม.ค. – เดือนนี้)
     """
@@ -251,7 +253,7 @@ def dashboard_url(period, company_code, car_dep=None, whole_year=False):
     }
     if car_dep is not None:
         params["car_dep"] = car_dep
-    return f"{settings.FRONTEND_URL}/?{urlencode(params)}"
+    return f"{settings.FRONTEND_URL}/maintenance?{urlencode(params)}"
 
 
 def build_report(period, company_ids=None, now=None):
