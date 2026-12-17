@@ -197,8 +197,12 @@ def crusher_breakdown(branch_ids, machines, start, end):
 
     units = {
         m.site_id: {
-            "id": m.site_id, "name": m.name, "branch": m.branch_company_id,
-            "maintenance": 0.0, "litres": 0.0, "cars": set(),
+            "id": m.site_id,
+            "name": m.name,
+            "branch": m.branch_company_id,
+            "maintenance": 0.0,
+            "litres": 0.0,
+            "cars": set(),
         }  # fmt: skip
         for m in mills
     }

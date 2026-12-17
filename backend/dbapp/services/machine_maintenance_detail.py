@@ -452,9 +452,7 @@ def machine_moves(user, car):
     }
 
 
-def build_machine_report(
-    user, site_id, car_id=None, remark="", end_month=None, start_month=None
-):
+def build_machine_report(user, site_id, car_id=None, remark="", end_month=None, start_month=None):
     """บรรทัดใบเบิกของเครื่อง (หรือศูนย์ต้นทุน = remark) 12 เดือนจนถึง end_month ("YYYY-MM")
 
     ไม่ระบุ end_month = เดือนล่าสุดที่แห่งนั้นมีข้อมูล

@@ -304,9 +304,10 @@ def test_fleet_counts_machines_active_in_12_months_before_period_end(setup):
     """
     companies, cars, user = setup
     s1, y1 = companies["S1"], companies["Y1"]
-    old = BaseCar.objects.create(id=11, code="OLD", name="เลิกใช้", machine_group_id=group_id("CRP"))
-    moved = BaseCar.objects.create(id=12, code="MV", name="ย้ายแห่ง", machine_group_id=group_id("CRP"))
-    idle = BaseCar.objects.create(id=13, code="ID", name="จอดรอ", machine_group_id=group_id("CRP"))
+    crp = group_id("CRP")
+    old = BaseCar.objects.create(id=11, code="OLD", name="เลิกใช้", machine_group_id=crp)
+    moved = BaseCar.objects.create(id=12, code="MV", name="ย้ายแห่ง", machine_group_id=crp)
+    idle = BaseCar.objects.create(id=13, code="ID", name="จอดรอ", machine_group_id=crp)
     for car, site in [(old, s1), (moved, s1), (moved, y1), (idle, s1)]:
         SummaryCarDep.objects.create(ext_id=car.id, branch_company=site, car_dep_id=5)
     repair(s1, old.id, date(2025, 2, 1))  # เกิน 12 เดือนก่อน มี.ค. 2026
@@ -379,9 +380,7 @@ def test_machines_report_and_materials(setup):
     centre = build_machine_report(user, "01", remark="โรงซ่อม", end_month="2026-04")
     assert [r["amount"] for r in centre["lines"]] == [7.0]
     # เลือกช่วงเอง: เดือนเริ่ม–เดือนสิ้นสุด (เกิน 12 เดือนตัดเหลือ 12 เดือนท้าย, กลับด้านได้)
-    picked = build_machine_report(
-        user, "01", car_id=1, start_month="2026-02", end_month="2026-04"
-    )
+    picked = build_machine_report(user, "01", car_id=1, start_month="2026-02", end_month="2026-04")
     assert picked["months"] == ["2026-02", "2026-03", "2026-04"]
     assert [r["amount"] for r in picked["lines"]] == [200.0]
     single = build_machine_report(user, "01", car_id=1, start_month="2026-04", end_month="2026-04")
@@ -742,10 +741,13 @@ def test_cost_centre_keyword_rules_after_explicit_remark_map(setup):
     assert [code(o) for o in (built, mapped, unknown, built_line)] == ["FAC", "PMP", None, "FAC"]
 
 
-def produce(site, day, tons, pid=iter(range(1, 10000))):
+_production_ids = iter(range(1, 10000))
+
+
+def produce(site, day, tons):
     SummaryProduction.objects.create(
-        id=next(pid), site=site, line=1, production_date=day, summary_date=day.replace(day=1),
-        year=day.year, month=day.month, scale_tons=tons,
+        id=next(_production_ids), site=site, line=1, production_date=day,
+        summary_date=day.replace(day=1), year=day.year, month=day.month, scale_tons=tons,
     )  # fmt: skip
 
 
