@@ -418,7 +418,7 @@ export type MmMachineRow = {
 }
 export type MmMachines = {
   machines: MmMachineRow[]
-  /** ทะเบียนเครื่องต่อแห่ง/กลุ่มเครื่องจักร */
+  /** จำนวนเครื่องต่อแห่ง/กลุ่มเครื่องจักร: เครื่องที่มีเอกสารที่แห่งนั้นใน 12 เดือนก่อนสิ้นช่วงที่ดู */
   /** count = ทะเบียนเครื่องทั้งหมด, rented = เครื่องเช่าในจำนวนนั้น */
   fleet: { site_id: string; machine_group_id: number | null; count: number; rented: number }[]
   machine_groups: MachineGroupOption[]

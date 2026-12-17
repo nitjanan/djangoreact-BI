@@ -19,6 +19,7 @@ from dbapp.models import (
     SummaryIssue,
     SummaryProduction,
     SummaryProductionWork,
+    SummaryRepair,
     SummaryTonnage,
     SummaryTruckTonnage,
     UserProfile,
@@ -289,6 +290,43 @@ def test_sync_issue_lines_replaces_month_by_month_and_keeps_months_without_data(
     }
 
 
+def repair(company, car_id, day, amount=10):
+    SummaryRepair.objects.create(
+        summary_date=day, year=day.year, month=day.month, branch_company=company,
+        car_id=car_id, amount=amount,
+    )  # fmt: skip
+
+
+def test_fleet_counts_machines_active_in_12_months_before_period_end(setup):
+    """จำนวนเครื่อง = คู่ (แห่ง, รถ) ใน sum_car_dep ที่มีเอกสาร (ใบเบิก/ค่าซ่อม) ใน 12 เดือนก่อนสิ้นช่วง
+
+    sum_car_dep สะสมรถที่เคยมีเอกสารตั้งแต่ต้น ไม่ใช่ทะเบียนจริง: เครื่องที่ย้ายแห่ง/เลิกใช้ไม่ถูกลบ
+    """
+    companies, cars, user = setup
+    s1, y1 = companies["S1"], companies["Y1"]
+    old = BaseCar.objects.create(id=11, code="OLD", name="เลิกใช้", machine_group_id=group_id("CRP"))
+    moved = BaseCar.objects.create(id=12, code="MV", name="ย้ายแห่ง", machine_group_id=group_id("CRP"))
+    idle = BaseCar.objects.create(id=13, code="ID", name="จอดรอ", machine_group_id=group_id("CRP"))
+    for car, site in [(old, s1), (moved, s1), (moved, y1), (idle, s1)]:
+        SummaryCarDep.objects.create(ext_id=car.id, branch_company=site, car_dep_id=5)
+    repair(s1, old.id, date(2025, 2, 1))  # เกิน 12 เดือนก่อน มี.ค. 2026
+    repair(s1, moved.id, date(2025, 10, 1))  # ก่อนย้าย
+    issue(y1, 3, "parts", 100, car=moved)  # หลังย้าย
+    repair(s1, idle.id, date(2025, 4, 1))  # ไม่มีเอกสารในช่วงที่ดู แต่ยังอยู่ใน 12 เดือน
+
+    def count(site, **period):
+        data = build_mm_machines(user, "ALL", 2026, today=TODAY, **period)
+        return sum(f["count"] for f in data["fleet"] if f["site_id"] == site)
+
+    assert count("01") == 2  # ย้ายแห่ง + จอดรอ (เลิกใช้ไม่นับ)
+    assert count("07") == 1
+    # ดูแค่ ม.ค. 2026: 12 เดือนก่อนคือ ก.พ. 2025 นับเครื่องเลิกใช้ด้วย
+    assert count("01", month_from=1, month_to=1) == 3
+    # เครื่องในทะเบียนที่ไม่มีเอกสารเลย ไม่นับ
+    SummaryCarDep.objects.create(ext_id=cars["jaw"].id, branch_company=s1, car_dep_id=5)
+    assert count("01") == 2
+
+
 def test_machines_report_and_materials(setup):
     companies, cars, user = setup
     s1, y1 = companies["S1"], companies["Y1"]
@@ -307,8 +345,9 @@ def test_machines_report_and_materials(setup):
     assert by_name["Jaw#1"]["amounts"] == {"parts": 1000.0, "fuel": 300.0}
     assert by_name["Jaw#1"]["fuel_litres"] == 10.0
     assert by_name["โรงซ่อม"]["is_cost_centre"] is True
-    # ทะเบียน 2 เครื่อง (รวมเครื่องที่ยังไม่มีรายการเบิก)
+    # ทะเบียน 2 เครื่อง (รวมเครื่องที่ช่วงนี้ไม่มีรายการเบิก แต่มีค่าซ่อมใน 12 เดือน)
     BaseCar.objects.create(id=3, code="SM2", name="Jaw#2", machine_group_id=group_id("CRP"))
+    repair(s1, 3, date(2025, 6, 1))
     data = build_mm_machines(user, "ALL", 2026, today=TODAY)
     fleet = {"site_id": "01", "machine_group_id": group_id("CRP"), "count": 2, "rented": 0}
     assert fleet in data["fleet"]
@@ -318,6 +357,7 @@ def test_machines_report_and_materials(setup):
     BaseCar.objects.create(id=6, code="X1", name="Jaw เช่า", machine_group_id=group_id("CRR"))
     for ext_id in (4, 5, 6):
         SummaryCarDep.objects.create(ext_id=ext_id, branch_company=s1, car_dep_id=5)
+        repair(s1, ext_id, date(2026, 1, 1))
     data = build_mm_machines(user, "ALL", 2026, today=TODAY)
     fleet = {(f["site_id"], f["machine_group_id"]): f for f in data["fleet"]}
     assert fleet[("01", group_id("CRP"))]["count"] == 4

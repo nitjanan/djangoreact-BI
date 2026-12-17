@@ -25,6 +25,7 @@ from dbapp.models import (
     MachineGroup,
     SummaryCarDep,
     SummaryIssue,
+    SummaryRepair,
     SummaryTruckTonnage,
     WeightCompanyMap,
     plate_key,
@@ -107,6 +108,28 @@ def machine_key(site_id, car_id, remark):
     return f"{site_id}:c:{car_id}" if car_id else f"{site_id}:r:{remark}"
 
 
+# จำนวนเครื่อง: นับเครื่องที่มีเอกสาร (ใบเบิก/ค่าซ่อม) ในกี่เดือนก่อนสิ้นช่วงที่ดู
+FLEET_MONTHS = 12
+
+
+def _active_cars(company_ids, year, last_month):
+    """{(แห่ง, รถ)} ที่มีใบเบิกหรือค่าซ่อมใน FLEET_MONTHS เดือนถึงสิ้นเดือน last_month ของปี year"""
+    end = date(year, last_month, 1) + relativedelta(months=1, days=-1)
+    start = date(year, last_month, 1) - relativedelta(months=FLEET_MONTHS - 1)
+    active = set()
+    for model in (SummaryIssue, SummaryRepair):
+        active |= set(
+            model.objects.filter(
+                branch_company_id__in=company_ids,
+                summary_date__range=(start, end),
+                car__isnull=False,
+            )
+            .values_list("branch_company_id", "car_id")
+            .distinct()
+        )
+    return active
+
+
 def build_mm_machines(
     user,
     company_code,
@@ -173,8 +196,10 @@ def build_mm_machines(
             }
         )
 
-    # ทะเบียนเครื่องต่อแห่ง/กลุ่มเครื่องจักร = ทะเบียน webstock (sum_car_dep, ext_id = BaseCar.id)
-    # รวมเครื่องที่มีรายการเบิก กลุ่มของเครื่อง = BaseCar.machine_group
+    # จำนวนเครื่องต่อแห่ง/กลุ่มเครื่องจักร = แถว sum_car_dep (ext_id = BaseCar.id) ที่มีเอกสาร
+    # ใน FLEET_MONTHS เดือนก่อนสิ้นช่วงที่ดู + เครื่องที่มีรายการเบิกในช่วง กลุ่มของเครื่อง = BaseCar.machine_group
+    # sum_car_dep สะสมรถที่เคยมีเอกสาร (ไม่ใช่ทะเบียนจริง ไม่มีการลบ) จึงกรองด้วยเอกสารล่าสุดแทนการลบแถว
+    # ลบแถวไม่ได้: การผูกโรงโม่ใน Admin ชี้มาที่แถวนี้ (ลบแล้วการผูกหาย)
     fleet = defaultdict(set)
     cars_in_scope = BaseCar.objects.exclude(machine_group=None)
     if machine_group:
@@ -182,10 +207,12 @@ def build_mm_machines(
     if car_type:
         cars_in_scope = cars_in_scope.filter(car_type_id=car_type)
     car_group = dict(cars_in_scope.values_list("id", "machine_group_id"))
+    active = _active_cars(company_ids, year, last) if first else set()
     for site, ext_id in SummaryCarDep.objects.filter(
         branch_company_id__in=company_ids, ext_id__in=list(car_group)
     ).values_list("branch_company_id", "ext_id"):
-        fleet[(site, car_group[ext_id])].add(ext_id)
+        if (site, ext_id) in active:
+            fleet[(site, car_group[ext_id])].add(ext_id)
     for m in result:
         if m["car_id"] and m["machine_group_id"]:
             fleet[(m["site_id"], m["machine_group_id"])].add(m["car_id"])

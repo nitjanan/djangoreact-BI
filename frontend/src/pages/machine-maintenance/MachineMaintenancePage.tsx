@@ -809,7 +809,7 @@ function KpiHero({
   );
 }
 
-/** จำนวนเครื่องจักรตามทะเบียน แยกของบริษัท / เช่า (ตาม Mockup) undefined = ยังโหลดไม่เสร็จ */
+/** จำนวนเครื่องจักร (มีเอกสารใน 12 เดือนก่อนสิ้นช่วง) แยกของบริษัท / เช่า (ตาม Mockup) undefined = ยังโหลดไม่เสร็จ */
 function fleetNote(machines: MmMachines | undefined) {
   if (!machines) return undefined;
   const total = machines.fleet.reduce((n, f) => n + f.count, 0);
