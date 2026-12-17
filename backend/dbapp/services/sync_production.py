@@ -23,6 +23,10 @@ from dbapp.models import (
     SummaryProductionLoss,
     SummaryProductionMachine,
     SummaryProductionWork,
+    SummaryTonnage,
+    SummaryTruckTonnage,
+    WeightCompanyMap,
+    plate_key,
 )
 
 from .external_api import WEBWEIGHT, get_api_data, get_base_url
@@ -186,6 +190,93 @@ def sync_production(start_date, end_date):
     return result
 
 
+def _year_chunks(start_date, end_date):
+    """แบ่งเป็นช่วงปีปฏิทิน เริ่มวันที่ 1 ของเดือนเสมอ: ตันรายเดือนของ webweight จะได้ไม่ขาดครึ่งเดือน"""
+    start = start_date.replace(day=1)
+    while start <= end_date:
+        end = min(date(start.year, 12, 31), end_date)
+        yield start, end
+        start = date(start.year + 1, 1, 1)
+
+
+@transaction.atomic
+def _replace_tonnage(start, end, data):
+    WeightCompanyMap.objects.bulk_create(
+        [
+            WeightCompanyMap(company_code=code)
+            for code in {r["company"] for r in data if r["company"]}
+        ],
+        ignore_conflicts=True,  # แถวที่มีอยู่แล้วคงบริษัทที่เลือกไว้
+    )
+    SummaryTonnage.objects.filter(summary_date__range=(start, end)).delete()
+    SummaryTonnage.objects.bulk_create(
+        [
+            SummaryTonnage(
+                summary_date=date.fromisoformat(r["month"]),
+                company_code=r["company"][:20],
+                weight_type=r["weight_type"],
+                mill=(r.get("mill") or "")[:255],
+                tons=r["tons"] or 0,
+                tickets=r["tickets"] or 0,
+            )
+            for r in data
+            if r["company"] and r["weight_type"]
+        ]
+    )
+    return len(data)
+
+
+@transaction.atomic
+def _replace_truck_tonnage(start, end, data):
+    totals = {}
+    for r in data:
+        plate = plate_key(r.get("plate"))[:120]
+        if not (r.get("company") and plate):
+            continue
+        key = (date.fromisoformat(r["month"]), r["company"][:20], plate)
+        total = totals.setdefault(key, [0.0, 0])
+        total[0] += float(r["tons"] or 0)
+        total[1] += int(r["tickets"] or 0)
+    SummaryTruckTonnage.objects.filter(summary_date__range=(start, end)).delete()
+    SummaryTruckTonnage.objects.bulk_create(
+        [
+            SummaryTruckTonnage(
+                summary_date=d, company_code=c, plate=p, tons=round(t, 3), tickets=n
+            )
+            for (d, c, p), (t, n) in totals.items()
+        ]
+    )
+    return len(totals)
+
+
+def sync_tonnage(start_date, end_date):
+    """ตันรายเดือนต่อบริษัท/ชนิดตาชั่ง (หน้า Machine Maintenance ใช้คิดบาท/ตัน)
+    และตันรายเดือนต่อทะเบียนรถที่ขึ้นตาชั่งผลิต (ประวัติย้ายเครื่อง/ลิตร/ตันของรถบรรทุก)
+
+    คืน {"ตัน YYYY-MM-DD..YYYY-MM-DD": จำนวนแถว หรือ False, "ตันรายรถ ...": ...}
+    webweight รุ่นที่ยังไม่มี API นั้น -> False
+    """
+    base_url = get_base_url(WEBWEIGHT)
+    feeds = (
+        ("ตัน", "tonnage/api/between", _replace_tonnage),
+        ("ตันรายรถ", "tonnage/api/trucks/between", _replace_truck_tonnage),
+    )
+    result = {}
+    for start, end in _year_chunks(start_date, end_date):
+        for label, path, replace in feeds:
+            key = f"{label} {start}..{end}"
+            data = get_api_data(f"{base_url}/{path}/{start}/{end}/", apiname=WEBWEIGHT)
+            if not data or not isinstance(data, list):  # error คืน [] -> เก็บข้อมูลเดิมไว้
+                result[key] = False
+                continue
+            try:
+                result[key] = replace(start, end, data)
+            except Exception:
+                logger.exception("sync %s failed", key)
+                result[key] = False
+    return result
+
+
 RECENT_MONTHS = 3
 
 
@@ -197,7 +288,8 @@ def recent_start(today, months=RECENT_MONTHS):
 def sync_recent_production(today=None, months=RECENT_MONTHS):
     """ข้อมูลผลิตย้อนหลัง N เดือนถึงวันนี้ (เหมือนคำสั่ง sync_webweight ไม่ใส่ --full)"""
     today = today or date.today()
-    return sync_production(recent_start(today, months), today)
+    start = recent_start(today, months)
+    return {**sync_production(start, today), **sync_tonnage(start, today)}
 
 
 MAIN_LINE = 1

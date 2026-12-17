@@ -28,6 +28,7 @@ from dbapp.models import (
     SummaryRepair,
     SummaryWork,
     UserProfile,
+    WeightCompanyMap,
     mill_cars,
 )
 from dbapp.services.sync_production import rebuild_production_work
@@ -40,7 +41,8 @@ class BaseAffiliatedCompanyAdmin(ImportExportModelAdmin):
 
 
 class BaseBranchCompanyAdmin(ImportExportModelAdmin):
-    list_display = ["id", "code", "affiliated", "name"]  # แสดงรายการสินค้าในรูปแบบตาราง
+    list_display = ["id", "code", "affiliated", "name", "business"]  # แสดงรายการสินค้าในรูปแบบตาราง
+    list_editable = ["business"]  # กลุ่มธุรกิจของหน้า Machine Maintenance
     list_per_page = 20  # แสดงผล 20 รายการต่อ 1 หน้า
 
 
@@ -413,6 +415,17 @@ class UserResource(resources.ModelResource):
             instance.set_unusable_password()
 
 
+class WeightCompanyMapAdmin(admin.ModelAdmin):
+    """บริษัท webweight -> บริษัทใน dashboard (รวมตันของแห่ง ใช้คิดบาท/ตัน หน้า Machine Maintenance)"""
+
+    list_display = ("company_code", "branch_company")
+    list_editable = ("branch_company",)
+    readonly_fields = ("company_code",)
+
+    def has_add_permission(self, request):
+        return False  # แถวสร้างเองตอน sync webweight
+
+
 class UserImportExportAdmin(ImportExportModelAdmin, BaseUserAdmin):
     """หน้า User เดิมของ Django + ปุ่ม Import/Export (เฉพาะ superuser)
 
@@ -451,3 +464,4 @@ admin.site.register(ProductionSite, ProductionSiteAdmin)
 admin.site.register(ProductionMachineMap, ProductionMachineMapAdmin)
 admin.site.register(SummaryProduction, SummaryProductionAdmin)
 admin.site.register(ReportSubscription, ReportSubscriptionAdmin)
+admin.site.register(WeightCompanyMap, WeightCompanyMapAdmin)

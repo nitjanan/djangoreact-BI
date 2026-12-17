@@ -42,13 +42,21 @@ def row(id, day, site_id="009PL", line=1, **extra):
 
 @pytest.fixture
 def webweight(monkeypatch):
-    """แทน API: calls = URL ที่ถูกเรียก, pages = {(start, end): data}"""
+    """แทน API: calls = URL ข้อมูลผลิตที่ถูกเรียก, pages = {(start, end): data}
+
+    API ตันรายเดือน (/tonnage/) ใช้ pages[("tonnage", start, end)]
+    API ตันรายทะเบียนรถ (/tonnage/api/trucks/) ใช้ pages[("trucks", start, end)]
+    """
     calls, pages = [], {}
 
     def fake_get_api_data(url, base_url=None, apiname="webstock"):
         assert apiname == "webweight"
-        calls.append(url)
         start, end = url.rstrip("/").split("/")[-2:]
+        if "/tonnage/api/trucks/" in url:
+            return pages.get(("trucks", start, end), [])
+        if "/tonnage/" in url:
+            return pages.get(("tonnage", start, end), [])
+        calls.append(url)
         return pages.get((start, end), [])
 
     monkeypatch.setattr(sync_production, "get_base_url", lambda apiname: "http://ww")
@@ -160,17 +168,115 @@ def test_webweight_uses_its_own_base_api(monkeypatch):
 def test_command_reports_unmapped_sites_and_fails_on_bad_chunk(webweight):
     _, pages = webweight
     pages[("2026-06-01", "2026-09-30")] = [row(1, "2026-09-01")]
+    pages[("tonnage", "2026-06-01", "2026-09-30")] = [tonnage("2026-09-01", "SLC", 2, 595.46)]
+    pages[("trucks", "2026-06-01", "2026-09-30")] = [
+        {"month": "2026-09-01", "company": "SLC", "plate": "70-1", "tons": 30, "tickets": 1}
+    ]
     out = StringIO()
 
     call_command("sync_webweight", "--date", "2026-09-30", stdout=out, stderr=StringIO())
 
     text = out.getvalue()
     assert "2026-06-01..2026-09-30 (1 แถว)" in text
+    assert "ตัน 2026-06-01..2026-09-30 (1 แถว)" in text
+    assert "ตันรายรถ 2026-06-01..2026-09-30 (1 แถว)" in text
     assert "009PL โรงโม่ 1 SLC (SLC)" in text
 
     pages.clear()
-    with pytest.raises(CommandError, match="ดึงไม่สำเร็จ 1 ช่วง"):
+    with pytest.raises(CommandError, match="ดึงไม่สำเร็จ 3 ช่วง"):
         call_command("sync_webweight", "--date", "2026-09-30", stdout=StringIO(), stderr=StringIO())
+
+
+def tonnage(month, company, weight_type, tons, tickets=1, mill=None):
+    row = {
+        "month": month, "company": company, "weight_type": weight_type,
+        "tons": tons, "tickets": tickets,
+    }  # fmt: skip
+    if mill is not None:  # webweight รุ่นเก่าไม่ส่ง mill
+        row["mill"] = mill
+    return row
+
+
+@pytest.mark.django_db
+def test_sync_tonnage_replaces_months_by_calendar_year_and_keeps_company_mapping(webweight):
+    from dbapp.models import BaseBranchCompany, SummaryTonnage, WeightCompanyMap
+
+    _, pages = webweight
+    y1 = BaseBranchCompany.objects.create(id="07", code="Y1", name="กงตาก1")
+    WeightCompanyMap.objects.all().delete()  # ไม่ใช้ค่าตั้งต้นจาก migration
+    WeightCompanyMap.objects.create(company_code="KT", branch_company=y1)
+    pages[("tonnage", "2025-12-01", "2025-12-31")] = [tonnage("2025-12-01", "KT", 2, 10)]
+    pages[("tonnage", "2026-01-01", "2026-02-10")] = [
+        tonnage("2026-01-01", "KT", 2, 100.5, 3),
+        tonnage("2026-01-01", "KT", 2, 7, 1, mill="บ่อ(เสี่ยอ้อ)"),
+        tonnage("2026-01-01", "STPK", 1, 900),
+    ]
+
+    # เริ่มกลางเดือน -> ดึงตั้งแต่วันที่ 1 และแยกช่วงตามปีปฏิทิน
+    result = sync_production.sync_tonnage(date(2025, 12, 15), date(2026, 2, 10))
+
+    assert result == {
+        "ตัน 2025-12-01..2025-12-31": 1,
+        "ตันรายรถ 2025-12-01..2025-12-31": False,  # ไม่มีข้อมูล -> ไม่แตะของเดิม
+        "ตัน 2026-01-01..2026-02-10": 3,
+        "ตันรายรถ 2026-01-01..2026-02-10": False,
+    }
+    assert sorted(
+        SummaryTonnage.objects.values_list(
+            "summary_date", "company_code", "weight_type", "mill", "tons"
+        )
+    ) == [
+        (date(2025, 12, 1), "KT", 2, "", Decimal("10.000")),
+        (date(2026, 1, 1), "KT", 2, "", Decimal("100.500")),
+        (date(2026, 1, 1), "KT", 2, "บ่อ(เสี่ยอ้อ)", Decimal("7.000")),
+        (date(2026, 1, 1), "STPK", 1, "", Decimal("900.000")),
+    ]
+    # บริษัทใหม่สร้างแถวจับคู่ว่างไว้ให้เลือกใน Admin บริษัทเดิมคงการจับคู่
+    assert dict(WeightCompanyMap.objects.values_list("company_code", "branch_company_id")) == {
+        "KT": "07",
+        "STPK": None,
+    }
+
+    # ดึงซ้ำแทนที่ของเดิม / webweight ล่ม (ได้ []) เก็บของเดิมไว้
+    pages[("tonnage", "2026-01-01", "2026-02-10")] = [tonnage("2026-01-01", "KT", 2, 50)]
+    del pages[("tonnage", "2025-12-01", "2025-12-31")]
+    result = sync_production.sync_tonnage(date(2025, 12, 1), date(2026, 2, 10))
+    assert result["ตัน 2025-12-01..2025-12-31"] is False
+    assert result["ตัน 2026-01-01..2026-02-10"] == 1
+    assert SummaryTonnage.objects.count() == 2
+
+
+@pytest.mark.django_db
+def test_sync_truck_tonnage_merges_plates_and_keeps_old_data_on_failure(webweight):
+    from dbapp.models import SummaryTruckTonnage
+
+    _, pages = webweight
+    pages[("trucks", "2026-01-01", "2026-02-10")] = [
+        {"month": "2026-01-01", "company": "KT", "plate": "82-1254", "tons": 20.5, "tickets": 2},
+        # webweight รุ่นเก่าอาจยังไม่ตัดช่องว่าง -> รวมเป็นคันเดียวกัน
+        {"month": "2026-01-01", "company": "KT", "plate": "82- 1254", "tons": 10, "tickets": 1},
+        {"month": "2026-02-01", "company": "KRD", "plate": "82-1254", "tons": 5, "tickets": 1},
+        {"month": "2026-02-01", "company": "KRD", "plate": " ", "tons": 9, "tickets": 1},
+    ]
+
+    result = sync_production.sync_tonnage(date(2026, 1, 1), date(2026, 2, 10))
+
+    assert result["ตันรายรถ 2026-01-01..2026-02-10"] == 2
+    assert sorted(
+        SummaryTruckTonnage.objects.values_list(
+            "summary_date", "company_code", "plate", "tons", "tickets"
+        )
+    ) == [
+        (date(2026, 1, 1), "KT", "82-1254", Decimal("30.500"), 3),
+        (date(2026, 2, 1), "KRD", "82-1254", Decimal("5.000"), 1),
+    ]
+
+    pages.clear()  # webweight ล่ม -> เก็บของเดิม
+    assert sync_production.sync_tonnage(date(2026, 1, 1), date(2026, 2, 10)) == {
+        "ตัน 2026-01-01..2026-02-10": False,
+        "ตันรายรถ 2026-01-01..2026-02-10": False,
+    }
+    assert SummaryTruckTonnage.objects.count() == 2
 
 
 @pytest.mark.django_db

@@ -1,4 +1,4 @@
-import { ChevronsUpDown, Factory, LogOut, ReceiptText, Wrench } from 'lucide-react'
+import { ChevronsUpDown, Cog, Factory, LogOut, ReceiptText, Wrench } from 'lucide-react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router'
 
 import { useLogout } from '@/api/hooks'
@@ -37,6 +37,8 @@ const MENU = [
   { tab: 'Maintenance', label: 'Mills', to: '/mills', icon: Factory },
   // ยอด PO ของเหมือง: ผู้ใช้กลุ่มเดียวกับ Maintenance
   { tab: 'Maintenance', label: 'Mine PO Spend', to: '/po-spend', icon: ReceiptText },
+  // ค่าซ่อมบำรุงต่อแห่ง + บาท/ตัน (ยอดเบิกจาก Stock, ตันจากระบบชั่ง)
+  { tab: 'Maintenance', label: 'Machine Maintenance', to: '/machine-maintenance', icon: Cog },
 ]
 
 export function AppLayout() {

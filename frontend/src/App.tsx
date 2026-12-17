@@ -14,6 +14,7 @@ const DashboardPage = lazy(() => import('@/pages/dashboard/DashboardPage'))
 const CarHistoryPage = lazy(() => import('@/pages/car/CarHistoryPage'))
 const PoSpendPage = lazy(() => import('@/pages/po-spend/PoSpendPage'))
 const MillsPage = lazy(() => import('@/pages/mills/MillsPage'))
+const MachineMaintenancePage = lazy(() => import('@/pages/machine-maintenance/MachineMaintenancePage'))
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -57,6 +58,15 @@ const router = createBrowserRouter([
             element: (
               <Suspense>
                 <MillsPage />
+              </Suspense>
+            ),
+          },
+          {
+            // ค่าซ่อมบำรุงต่อแห่ง/เครื่องจักร + บาท/ตัน (webstock + webweight) /machine-maintenance?company=&year=
+            path: 'machine-maintenance',
+            element: (
+              <Suspense>
+                <MachineMaintenancePage />
               </Suspense>
             ),
           },

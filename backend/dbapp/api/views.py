@@ -35,6 +35,14 @@ from dbapp.services.dashboard import (
     user_visible_tabs,
 )
 from dbapp.services.external_api import WebstockNotConfigured, WebweightNotConfigured
+from dbapp.services.machine_maintenance import build_machine_maintenance
+from dbapp.services.machine_maintenance_detail import (
+    build_machine_report,
+    build_materials,
+    build_mm_machines,
+    build_registry,
+    build_registry_lines,
+)
 from dbapp.services.mills import build_mills, default_year
 from dbapp.services.po_spend import build_po_spend
 
@@ -261,6 +269,136 @@ class PoSpendView(APIView):
         return Response(data)
 
 
+class MachineMaintenanceView(APIView):
+    """หน้า Machine Maintenance: ค่าซ่อมบำรุงต่อแห่ง/เครื่องจักร และบาท/ตัน
+
+    ดู services/machine_maintenance.py
+    """
+
+    @extend_schema(parameters=[s.MachineMaintenanceQuerySerializer], responses=OpenApiTypes.OBJECT)
+    def get(self, request):
+        query = s.MachineMaintenanceQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        params = query.validated_data
+        try:
+            data = build_machine_maintenance(
+                request.user,
+                params["company"],
+                params.get("year"),
+                month_from=params["month_from"],
+                month_to=params["month_to"],
+                car_dep=params["car_dep"],
+                car_type=params["car_type"],
+            )
+        except CompanyAccessDenied as exc:
+            raise PermissionDenied("คุณไม่มีสิทธิ์ดูข้อมูลของบริษัทนี้") from exc
+        return Response(data)
+
+
+class MachineMaintenanceMachinesView(APIView):
+    """ยอดเบิกต่อเครื่องแยกหมวด + ทะเบียนเครื่องต่อแห่ง (หน้าต่างรายละเอียดของ Machine Maintenance)"""
+
+    @extend_schema(parameters=[s.MachineMaintenanceQuerySerializer], responses=OpenApiTypes.OBJECT)
+    def get(self, request):
+        query = s.MachineMaintenanceQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        params = query.validated_data
+        try:
+            data = build_mm_machines(
+                request.user,
+                params["company"],
+                params.get("year"),
+                month_from=params["month_from"],
+                month_to=params["month_to"],
+                car_dep=params["car_dep"],
+                car_type=params["car_type"],
+            )
+        except CompanyAccessDenied as exc:
+            raise PermissionDenied("คุณไม่มีสิทธิ์ดูข้อมูลของบริษัทนี้") from exc
+        return Response(data)
+
+
+class MachineMaintenanceRegistryView(APIView):
+    """ทะเบียนข้อมูลเบิกพัสดุ: ยอดรายเดือนต่อแห่ง/กลุ่มเครื่องจักร"""
+
+    @extend_schema(parameters=[s.MachineMaintenanceQuerySerializer], responses=OpenApiTypes.OBJECT)
+    def get(self, request):
+        query = s.MachineMaintenanceQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        params = query.validated_data
+        try:
+            data = build_registry(
+                request.user,
+                params["company"],
+                params.get("year"),
+                month_from=params["month_from"],
+                month_to=params["month_to"],
+                car_dep=params["car_dep"],
+                car_type=params["car_type"],
+            )
+        except CompanyAccessDenied as exc:
+            raise PermissionDenied("คุณไม่มีสิทธิ์ดูข้อมูลของบริษัทนี้") from exc
+        return Response(data)
+
+
+class MachineMaintenanceRegistryLinesView(APIView):
+    """ทะเบียนข้อมูล: บรรทัดใบเบิกของแห่งในเดือนหนึ่ง"""
+
+    @extend_schema(parameters=[s.RegistryLinesQuerySerializer], responses=OpenApiTypes.OBJECT)
+    def get(self, request):
+        query = s.RegistryLinesQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        params = query.validated_data
+        try:
+            data = build_registry_lines(
+                request.user,
+                params["site"],
+                params["month"],
+                params["car_dep"],
+                params["car_type"],
+            )
+        except CompanyAccessDenied as exc:
+            raise PermissionDenied("คุณไม่มีสิทธิ์ดูข้อมูลของบริษัทนี้") from exc
+        return Response(data)
+
+
+class MachineReportView(APIView):
+    """รายงานเครื่องจักร: บรรทัดใบเบิกของเครื่องเดียวย้อนหลัง 12 เดือน"""
+
+    @extend_schema(parameters=[s.MachineReportQuerySerializer], responses=OpenApiTypes.OBJECT)
+    def get(self, request):
+        query = s.MachineReportQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        params = query.validated_data
+        try:
+            data = build_machine_report(
+                request.user, params["site"], params["car"], params["remark"], params["end"]
+            )
+        except CompanyAccessDenied as exc:
+            raise PermissionDenied("คุณไม่มีสิทธิ์ดูข้อมูลของบริษัทนี้") from exc
+        return Response(data)
+
+
+class MaterialGroupsView(APIView):
+    """อะไหล่และวัสดุแยกกลุ่มสินค้า ทุกแห่งที่ผู้ใช้มีสิทธิ์ (ภาพรวมจัดซื้อ)"""
+
+    @extend_schema(parameters=[s.MaterialsQuerySerializer], responses=OpenApiTypes.OBJECT)
+    def get(self, request):
+        query = s.MaterialsQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        params = query.validated_data
+        return Response(
+            build_materials(
+                request.user,
+                params.get("year"),
+                month_from=params["month_from"],
+                month_to=params["month_to"],
+                group=params["group"],
+                car_type=params["car_type"],
+            )
+        )
+
+
 class CarHistoryView(APIView):
     """ประวัติรถรายคัน (หน้า /car/:car_id) — ทุกช่วงที่ sync มา ไม่กรองปี"""
 
@@ -417,9 +555,11 @@ class SyncWebweightView(APIView):
     def post(self, request):
         from dbapp.services import sync_production
 
-        result = sync_production.sync_production(
-            sync_production.PRODUCTION_START_DATE, date.today()
-        )
+        start, today = sync_production.PRODUCTION_START_DATE, date.today()
+        result = {
+            **sync_production.sync_production(start, today),
+            **sync_production.sync_tonnage(start, today),
+        }
         return Response({"status": "ok", "result": result})
 
 

@@ -15,16 +15,18 @@ from dbapp.models import (
 )
 from dbapp.services.mills import build_mills
 from dbapp.services.mills_insights import machine_kind, part_of, stop_group, wear_group
+from dbapp.services.repair_doc_parts import save_parts
 from dbapp.tests.test_mills import fm1, mills  # noqa: F401 (fixtures)
 
 
 def doc(car, branch, dep, month, parts):
-    return SummaryRepairDoc.objects.create(
+    d = SummaryRepairDoc.objects.create(
         docnum=f"OU{month}{len(parts)}", docdat=date(2026, month, 1),
         summary_date=date(2026, month, 1), year=2026, month=month,
         amount=sum(p[1] for p in parts), car=car, branch_company=branch, car_dep=dep,
-        parts=[{"name": n, "amount": a, "qty": 1, "unit": "แผ่น"} for n, a in parts],
     )  # fmt: skip
+    save_parts([(d.id, [{"name": n, "amount": a, "qty": 1, "unit": "แผ่น"} for n, a in parts])])
+    return d
 
 
 def ma(ext_id, car, m, reported, reason="", finished=None, ma_type="02"):
@@ -216,11 +218,11 @@ def test_wear_intervals_count_tons_between_replacements(mills):
         mills["produce"](slc, date(2026, 1, day), 100)
 
     def issue(day, amount, name="ตะแกรง 1\"x4'x6'"):
-        SummaryRepairDoc.objects.create(
+        d = SummaryRepairDoc.objects.create(
             docnum=f"D{day.isoformat()}{amount}", docdat=day, summary_date=day.replace(day=1),
             year=day.year, month=day.month, car_id=297, branch_company=mills["s1"],
-            parts=[{"name": name, "amount": amount}],
         )  # fmt: skip
+        save_parts([(d.id, [{"name": name, "amount": amount}])])
 
     issue(date(2026, 1, 1), 3000)
     issue(date(2026, 1, 2), 1500)  # ห่าง 1 วัน = การเปลี่ยนเดียวกัน

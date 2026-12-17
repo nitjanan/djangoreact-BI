@@ -232,6 +232,112 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/machine-maintenance/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description หน้า Machine Maintenance: ค่าซ่อมบำรุงต่อแห่ง/เครื่องจักร และบาท/ตัน
+         *
+         *     ดู services/machine_maintenance.py
+         */
+        get: operations["machine_maintenance_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/machine-maintenance/machine-report/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description รายงานเครื่องจักร: บรรทัดใบเบิกของเครื่องเดียวย้อนหลัง 12 เดือน */
+        get: operations["machine_maintenance_machine_report_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/machine-maintenance/machines/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description ยอดเบิกต่อเครื่องแยกหมวด + ทะเบียนเครื่องต่อแห่ง (หน้าต่างรายละเอียดของ Machine Maintenance) */
+        get: operations["machine_maintenance_machines_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/machine-maintenance/materials/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description อะไหล่และวัสดุแยกกลุ่มสินค้า ทุกแห่งที่ผู้ใช้มีสิทธิ์ (ภาพรวมจัดซื้อ) */
+        get: operations["machine_maintenance_materials_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/machine-maintenance/registry/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description ทะเบียนข้อมูลเบิกพัสดุ: ยอดรายเดือนต่อแห่ง/กลุ่มเครื่องจักร */
+        get: operations["machine_maintenance_registry_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/machine-maintenance/registry/lines/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description ทะเบียนข้อมูล: บรรทัดใบเบิกของแห่งในเดือนหนึ่ง */
+        get: operations["machine_maintenance_registry_lines_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/": {
         parameters: {
             query?: never;
@@ -2386,6 +2492,188 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Dashboard"];
+                };
+            };
+        };
+    };
+    machine_maintenance_retrieve: {
+        parameters: {
+            query: {
+                /** @description กลุ่มเครื่องจักร (BaseCarDepartment.id) */
+                car_dep?: number | null;
+                /** @description ประเภทยานพาหนะ (BaseCarType.id) */
+                car_type?: number | null;
+                /** @description รหัสบริษัท (BaseBranchCompany.code) หรือ "ALL" */
+                company: string;
+                month_from?: number | null;
+                month_to?: number | null;
+                year?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    machine_maintenance_machine_report_retrieve: {
+        parameters: {
+            query: {
+                /** @description BaseCar.id (ว่าง = ศูนย์ต้นทุน) */
+                car?: number | null;
+                /** @description เดือนสุดท้ายของรายงาน YYYY-MM (ว่าง = เดือนล่าสุดที่มีข้อมูล) */
+                end?: string | null;
+                /** @description ชื่อศูนย์ต้นทุน เมื่อไม่ระบุ car */
+                remark?: string;
+                /** @description BaseBranchCompany.id ของแห่ง */
+                site: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    machine_maintenance_machines_retrieve: {
+        parameters: {
+            query: {
+                /** @description กลุ่มเครื่องจักร (BaseCarDepartment.id) */
+                car_dep?: number | null;
+                /** @description ประเภทยานพาหนะ (BaseCarType.id) */
+                car_type?: number | null;
+                /** @description รหัสบริษัท (BaseBranchCompany.code) หรือ "ALL" */
+                company: string;
+                month_from?: number | null;
+                month_to?: number | null;
+                year?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    machine_maintenance_materials_retrieve: {
+        parameters: {
+            query?: {
+                /** @description ประเภทยานพาหนะ (BaseCarType.id) */
+                car_type?: number | null;
+                /** @description กลุ่มสินค้าที่ต้องการรายละเอียด ("" = ไม่ระบุกลุ่ม) */
+                group?: string | null;
+                month_from?: number | null;
+                month_to?: number | null;
+                year?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    machine_maintenance_registry_retrieve: {
+        parameters: {
+            query: {
+                /** @description กลุ่มเครื่องจักร (BaseCarDepartment.id) */
+                car_dep?: number | null;
+                /** @description ประเภทยานพาหนะ (BaseCarType.id) */
+                car_type?: number | null;
+                /** @description รหัสบริษัท (BaseBranchCompany.code) หรือ "ALL" */
+                company: string;
+                month_from?: number | null;
+                month_to?: number | null;
+                year?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    machine_maintenance_registry_lines_retrieve: {
+        parameters: {
+            query: {
+                /** @description กลุ่มเครื่องจักร (ว่าง = ทุกกลุ่ม, 0 = ศูนย์ต้นทุน/ไม่ระบุกลุ่ม) */
+                car_dep?: number | null;
+                /** @description ประเภทยานพาหนะ (BaseCarType.id) */
+                car_type?: number | null;
+                /** @description เดือน YYYY-MM */
+                month: string;
+                /** @description BaseBranchCompany.id ของแห่ง */
+                site: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };

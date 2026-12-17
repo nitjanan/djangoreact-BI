@@ -912,6 +912,85 @@ class PoSpendQuerySerializer(serializers.Serializer):
     )
 
 
+class MachineMaintenanceQuerySerializer(PoSpendQuerySerializer):
+    car_dep = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="กลุ่มเครื่องจักร (BaseCarDepartment.id)",
+    )
+    car_type = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="ประเภทยานพาหนะ (BaseCarType.id)",
+    )
+
+
+class RegistryLinesQuerySerializer(serializers.Serializer):
+    site = serializers.CharField(max_length=20, help_text="BaseBranchCompany.id ของแห่ง")
+    month = serializers.RegexField(r"^\d{4}-(0[1-9]|1[0-2])$", help_text="เดือน YYYY-MM")
+    car_dep = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+        default=None,
+        min_value=0,
+        help_text="กลุ่มเครื่องจักร (ว่าง = ทุกกลุ่ม, 0 = ศูนย์ต้นทุน/ไม่ระบุกลุ่ม)",
+    )
+    car_type = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="ประเภทยานพาหนะ (BaseCarType.id)",
+    )
+
+
+class MachineReportQuerySerializer(serializers.Serializer):
+    site = serializers.CharField(max_length=20, help_text="BaseBranchCompany.id ของแห่ง")
+    car = serializers.IntegerField(
+        required=False, allow_null=True, default=None, help_text="BaseCar.id (ว่าง = ศูนย์ต้นทุน)"
+    )
+    remark = serializers.CharField(
+        required=False, allow_blank=True, default="", help_text="ชื่อศูนย์ต้นทุน เมื่อไม่ระบุ car"
+    )
+    end = serializers.RegexField(
+        r"^\d{4}-\d{2}$",
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="เดือนสุดท้ายของรายงาน YYYY-MM (ว่าง = เดือนล่าสุดที่มีข้อมูล)",
+    )
+
+    def validate(self, attrs):
+        if not attrs["car"] and not attrs["remark"]:
+            raise serializers.ValidationError("ต้องระบุ car หรือ remark")
+        return attrs
+
+
+class MaterialsQuerySerializer(serializers.Serializer):
+    year = serializers.IntegerField(required=False, min_value=2000, max_value=2100)
+    month_from = serializers.IntegerField(
+        required=False, allow_null=True, default=None, min_value=1, max_value=12
+    )
+    month_to = serializers.IntegerField(
+        required=False, allow_null=True, default=None, min_value=1, max_value=12
+    )
+    group = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default=None,
+        max_length=2,
+        help_text='กลุ่มสินค้าที่ต้องการรายละเอียด ("" = ไม่ระบุกลุ่ม)',
+    )
+    car_type = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="ประเภทยานพาหนะ (BaseCarType.id)",
+    )
+
+
 # ---------------------------------------------------------------- mills (โรงโม่)
 
 

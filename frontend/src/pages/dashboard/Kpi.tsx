@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, type LucideIcon } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 
 import { clampPercent, num } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -40,6 +40,7 @@ export function Kpi({
   change,
   onDark = false,
   headline = false,
+  onClick,
 }: {
   label: string;
   value: string;
@@ -55,12 +56,27 @@ export function Kpi({
   onDark?: boolean;
   /** ตัวเลขหลักของแถบ: ตัวใหญ่ มีขีดสีด้านซ้าย */
   headline?: boolean;
+  /** ช่องกดได้ (เปิดรายละเอียด) */
+  onClick?: () => void;
 }) {
   const muted = onDark ? "text-plate-muted" : "text-muted-foreground";
   return (
     <div
+      {...(onClick && {
+        role: "button",
+        tabIndex: 0,
+        onClick,
+        onKeyDown: (e: KeyboardEvent) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onClick();
+          }
+        },
+      })}
       className={cn(
         "flex min-w-0 flex-col gap-1.5",
+        onClick &&
+          "cursor-pointer transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring",
         !onDark && "bg-card px-4 py-3.5",
         headline && "justify-center border-l-4 border-signal pl-4",
         alert && "bg-[color-mix(in_oklab,var(--destructive)_9%,var(--card))]",

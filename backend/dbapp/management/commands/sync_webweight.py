@@ -47,7 +47,11 @@ class Command(Utf8OutputCommand):
         started = time.monotonic()
         self.stdout.write(f"ดึงข้อมูลการผลิตจาก webweight {start:%d/%m/%Y} - {today:%d/%m/%Y}")
         try:
-            result = sync_production.sync_production(start, today)
+            result = {
+                **sync_production.sync_production(start, today),
+                # ตันรายเดือนต่อบริษัท (หน้า Machine Maintenance: บาท/ตัน)
+                **sync_production.sync_tonnage(start, today),
+            }
         except WebweightNotConfigured as exc:
             raise CommandError(str(exc)) from exc
 

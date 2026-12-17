@@ -15,6 +15,7 @@ from dbapp.models import (
 from dbapp.services.downtime import build_downtime
 from dbapp.services.fleet_usage import build_fuel_anomalies, build_low_use, car_months
 from dbapp.services.part_prices import build_part_prices
+from dbapp.services.repair_doc_parts import save_parts
 
 NOW = datetime(2026, 11, 19, 12)
 DEP = 3  # เครื่องจักร: ชั่วโมงจากหน้าปัด (SummaryWork)
@@ -164,15 +165,14 @@ def test_downtime_open_ticket_runs_until_now(co):
 
 
 def doc(co, docdat, *parts):
-    SummaryRepairDoc.objects.create(
+    d = SummaryRepairDoc.objects.create(
         docnum=f"D{docdat:%m%d}", docdat=docdat, summary_date=docdat.replace(day=1),
         year=docdat.year, month=docdat.month, amount=1, car_dep_id=DEP, branch_company=co,
-        parts=[
-            {"stkcod": code, "name": code, "qty": qty, "unit": "ชิ้น", "amount": amount,
-             "stktyp": typ}
-            for code, qty, amount, typ in parts
-        ],
     )  # fmt: skip
+    save_parts([(d.id, [
+        {"stkcod": code, "name": code, "qty": qty, "unit": "ชิ้น", "amount": amount, "stktyp": typ}
+        for code, qty, amount, typ in parts
+    ])])  # fmt: skip
 
 
 def test_part_price_change_uses_edge_medians_and_skips_job_priced_items(co):
