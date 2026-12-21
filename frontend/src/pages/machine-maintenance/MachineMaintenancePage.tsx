@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   Boxes,
   LayoutGrid,
@@ -8,7 +8,6 @@ import {
   Fuel,
   FunnelX,
   Info,
-  Minimize2,
   Presentation,
   TrendingUp,
   Truck,
@@ -43,6 +42,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCurrentUser } from "@/layout/RequireAuth";
 import { carHistoryPath } from "@/lib/car-path";
 import { useDashboardParams } from "@/lib/dashboard-params";
+import { usePresentation } from "@/lib/presentation";
 import { num } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ChartCard } from "@/pages/dashboard/ChartCard";
@@ -70,6 +70,7 @@ import {
   type DetailView,
 } from "./details";
 import { ExecExport } from "./ExecExport";
+import { MachineSummary } from "./MachineSummary";
 import { MachineGroupCompare, MaterialGroups } from "./sections";
 
 export default function MachineMaintenancePage() {
@@ -316,16 +317,6 @@ export default function MachineMaintenancePage() {
           </div>
         </div>
 
-        {presenting.on && (
-          <Button
-            className="fixed right-4 bottom-4 z-50 shadow-lg"
-            onClick={presenting.stop}
-          >
-            <Minimize2 />
-            ออกจากโหมดนำเสนอ
-          </Button>
-        )}
-
         {data && data.sites.length === 0 && (
           <Alert>
             <AlertDescription>
@@ -338,15 +329,28 @@ export default function MachineMaintenancePage() {
         {data && data.sites.length > 0 && (
           <>
             <TabPanel id="sites" active={activeTab} className="grid gap-8">
-              <SiteSummary
-                data={data}
-                kind={kind}
-                onOpen={open}
-                onRegistry={() =>
-                  open({ type: "registry", company: params.company! })
-                }
-                onSelect={isAll ? params.selectCompany : undefined}
-              />
+              {/* เลือกบริษัทเดียว: แสดงรายเครื่องจักรแทนรายแห่ง */}
+              {isAll ? (
+                <SiteSummary
+                  data={data}
+                  kind={kind}
+                  onOpen={open}
+                  onRegistry={() =>
+                    open({ type: "registry", company: params.company! })
+                  }
+                  onSelect={params.selectCompany}
+                />
+              ) : (
+                <MachineSummary
+                  data={data}
+                  machines={machines}
+                  kind={kind}
+                  onOpen={open}
+                  onRegistry={() =>
+                    open({ type: "registry", company: params.company! })
+                  }
+                />
+              )}
             </TabPanel>
             {/* แนวโน้มรายเดือน และบาท/ตัน คนละแถวเสมอ (ข้างในบาท/ตันเรียงตามความกว้างของคอลัมน์) */}
             <TabPanel id="trend" active={activeTab} className="grid gap-8">
@@ -547,35 +551,6 @@ function ViewTabs({
       })}
     </div>
   );
-}
-
-/** โหมดนำเสนอ: เต็มจอ ซ่อนเมนูด้านข้างและแถบบนของแอป (CSS: html[data-presenting] ใน index.css)
- * ออกได้ทั้งปุ่ม "ออกจากโหมดนำเสนอ" และ Esc (ออกจากเต็มจอ) */
-function usePresentation() {
-  const [on, setOn] = useState(false);
-  useEffect(() => {
-    if (!on) return;
-    const root = document.documentElement;
-    root.dataset.presenting = "";
-    const onChange = () => {
-      if (!document.fullscreenElement) setOn(false);
-    };
-    document.addEventListener("fullscreenchange", onChange);
-    return () => {
-      document.removeEventListener("fullscreenchange", onChange);
-      delete root.dataset.presenting;
-      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-    };
-  }, [on]);
-  return {
-    on,
-    // เบราว์เซอร์ที่ไม่ให้เต็มจอ (เช่นเปิดใน iframe) ยังซ่อนเมนูได้
-    start: () => {
-      setOn(true);
-      document.documentElement.requestFullscreen?.().catch(() => {});
-    },
-    stop: () => setOn(false),
-  };
 }
 
 function Kpis({
