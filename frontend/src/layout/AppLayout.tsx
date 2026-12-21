@@ -1,9 +1,10 @@
-import { ChevronsUpDown, Cog, Factory, LogOut, ReceiptText, Wrench } from 'lucide-react'
+import { ChevronsUpDown, Cog, Factory, LogOut, Minimize2, ReceiptText, Wrench } from 'lucide-react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router'
 
 import { useLogout } from '@/api/hooks'
 import logo from '@/assets/stg-55-logo.png'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -27,6 +28,7 @@ import {
   SidebarTrigger,
 } from '@/components/ui/sidebar'
 import { Separator } from '@/components/ui/separator'
+import { usePresentation } from '@/lib/presentation'
 
 import { CompanyTabs } from './CompanyTabs'
 import { useCurrentUser } from './RequireAuth'
@@ -46,6 +48,7 @@ export function AppLayout() {
   const location = useLocation()
   const navigate = useNavigate()
   const logout = useLogout()
+  const presenting = usePresentation()
 
   const menu = MENU.filter((m) => me.visible_tabs.some((t) => t.includes(m.tab)))
   const displayName =
@@ -148,6 +151,13 @@ export function AppLayout() {
           <CompanyTabs />
         </header>
         <Outlet />
+        {/* โหมดนำเสนอค้างข้ามหน้า: ปุ่มออกอยู่ทุกหน้า */}
+        {presenting.on && (
+          <Button className="fixed right-4 bottom-4 z-50 shadow-lg" onClick={presenting.stop}>
+            <Minimize2 />
+            ออกจากโหมดนำเสนอ
+          </Button>
+        )}
       </SidebarInset>
     </SidebarProvider>
   )
