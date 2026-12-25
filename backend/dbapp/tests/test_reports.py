@@ -13,18 +13,17 @@ from rest_framework.test import APIClient
 from dbapp.models import (
     BaseBranchCompany,
     BaseCar,
-    BaseCarDepartment,
+    IssueLine,
     ReportSubscription,
-    SummaryMaintenance,
-    SummaryOil,
-    SummaryRepair,
-    SummaryWork,
+    SummaryIssue,
+    SummaryTonnage,
+    UserProfile,
+    WeightCompanyMap,
 )
 from dbapp.reports.data import build_report
 from dbapp.reports.login_link import check_token, make_token, safe_next
-from dbapp.reports.pdf import render_pdf
 from dbapp.reports.period import report_period
-from dbapp.reports.send import send_reports
+from dbapp.reports.send import email_body, email_context, send_reports
 
 MONDAY = date(2026, 11, 16)  # วันที่ Task Scheduler รันรายสัปดาห์
 NOW = datetime(2026, 11, 16, 7)
@@ -36,14 +35,14 @@ def test_weekly_period_is_last_monday_to_sunday():
     assert (p.prev_start, p.prev_end) == (date(2026, 11, 2), date(2026, 11, 8))
     assert (p.year, p.month) == (2026, 11)
     assert p.label == "9–15 พ.ย. 2569"
-    assert (p.last_year_start.weekday(), p.last_year_end.weekday()) == (0, 6)
+    assert p.prev_label == "2–8 พ.ย. 2569"
 
 
 def test_monthly_period_is_last_month_and_crosses_year():
     p = report_period("monthly", date(2026, 1, 1))
     assert (p.start, p.end) == (date(2025, 12, 1), date(2025, 12, 31))
     assert (p.prev_start, p.prev_end) == (date(2025, 11, 1), date(2025, 11, 30))
-    assert p.prev_month == (2025, 11)
+    assert p.prev_label == "พฤศจิกายน 2568"
     assert p.label == "ธันวาคม 2568"
 
 
@@ -55,92 +54,183 @@ def test_unknown_frequency_is_rejected():
 @pytest.fixture
 def fleet(db):
     BaseBranchCompany.objects.create(id="00", code="ALL", name="ทั้งหมด")
-    co1 = BaseBranchCompany.objects.create(id="01", code="C01", name="สาขา 1")
-    co2 = BaseBranchCompany.objects.create(id="02", code="C02", name="สาขา 2")
-    dep = BaseCarDepartment.objects.create(id=3, name="เครื่องจักรกลหนัก")
-    BaseCarDepartment.objects.create(id=5, name="เครื่องจักรโรงโม่")  # ไม่มีข้อมูล -> ไม่ขึ้นในรายงาน
-    car1 = BaseCar.objects.create(id=1, code="C1", name="รถขุด 1", car_dep=dep)
-    car2 = BaseCar.objects.create(id=2, code="C2", name="รถขุด 2", car_dep=dep)
+    co1 = BaseBranchCompany.objects.create(id="01", code="C01", name="สาขา 1", business="gypsum")
+    co2 = BaseBranchCompany.objects.create(id="02", code="C02", name="สาขา 2", business="stone")
+    BaseBranchCompany.objects.create(id="03", code="C03", name="สาขาว่าง", business="stone")
+    car1 = BaseCar.objects.create(id=1, code="C1", name="รถขุด 1")
+    car2 = BaseCar.objects.create(id=2, code="C2", name="รถขุด 2")
 
-    def month(company, car, year, m, amount, hours=100):
-        common = dict(
-            branch_company=company, car=car, car_dep=dep, year=year, month=m,
-            summary_date=date(year, m, 1),
-        )  # fmt: skip
-        SummaryRepair.objects.create(**common, repair_name="เครื่องยนต์", amount=amount)
-        SummaryOil.objects.create(**common, sum_liter=hours * 2, sum_km=0, liter_per_km=0)
-        SummaryWork.objects.create(**common, sum_diff_mile=hours, count_diff_time=10, percent=0)
-
-    month(co1, car1, 2026, 10, 1000)
-    month(co1, car1, 2026, 9, 500)
-    month(co1, car1, 2025, 10, 2000)
-    month(co2, car2, 2026, 10, 300)
-
-    seq = iter(range(1, 100))
-
-    def breakdown(company, car, reported_at, finished_at=None):
-        SummaryMaintenance.objects.create(
-            ext_id=next(seq), branch_company=company, car=car, car_dep=dep,
-            year=reported_at.year, month=reported_at.month, ma_type="02",
-            reported_at=reported_at, finished_at=finished_at, broke_reason="ไฮดรอลิกรั่ว",
+    def issue(company, day, kind, amount, car=car1, qty=1, unit="ชิ้น"):
+        IssueLine.objects.create(
+            branch_company=company, date=day, kind=kind, amount=amount, car=car, qty=qty, unit=unit,
+            remark="" if car else "โรงซ่อม",
         )  # fmt: skip
 
-    breakdown(co1, car1, datetime(2026, 11, 10, 8), datetime(2026, 11, 10, 14))  # สัปดาห์นี้ ปิดแล้ว
-    breakdown(co1, car2, datetime(2569, 11, 12, 9))  # กรอกปีเป็น พ.ศ. ยังเปิดอยู่
-    breakdown(co1, car1, datetime(2026, 11, 3, 8), datetime(2026, 11, 4, 8))  # สัปดาห์ก่อน
-    breakdown(co2, car2, datetime(2026, 11, 11, 8))  # อีกบริษัท
+    # สัปดาห์ 9–15 พ.ย. (รวมวันแรกและวันสุดท้าย)
+    issue(co1, date(2026, 11, 9), "parts", 1000)
+    issue(co1, date(2026, 11, 15), "service", 200)
+    issue(co1, date(2026, 11, 10), "lube", 5000, car=None)  # ศูนย์ต้นทุน
+    issue(co1, date(2026, 11, 10), "fuel", 3000, qty=100, unit="ลิตร")
+    issue(co1, date(2026, 11, 10), "fuel", 50, qty=9, unit="ถัง")  # ไม่ใช่ลิตร
+    issue(co1, date(2026, 11, 11), "explosive", 700)
+    issue(co2, date(2026, 11, 12), "parts", 300, car=car2)
+    # สัปดาห์ก่อน 2–8 พ.ย.
+    issue(co1, date(2026, 11, 2), "parts", 2000)
+    issue(co1, date(2026, 11, 8), "grease", 400)
+    issue(co1, date(2026, 11, 3), "fuel", 1000, qty=40, unit="ลิตร")
+    # นอกทั้งสองช่วง
+    issue(co1, date(2026, 11, 16), "parts", 90000)
+    issue(co1, date(2026, 11, 1), "parts", 100)
+    # ต.ค. และ ก.ย. (รายงานรายเดือน)
+    issue(co1, date(2026, 10, 1), "parts", 600)
+    issue(co1, date(2026, 10, 31), "parts", 400)
+    issue(co2, date(2026, 10, 20), "parts", 300, car=car2)
+    issue(co1, date(2026, 9, 30), "parts", 500)
+
+    WeightCompanyMap.objects.create(company_code="W1", branch_company=co1)
+    for month, tons in ((9, 100), (10, 50)):
+        SummaryTonnage.objects.create(
+            summary_date=date(2026, month, 1), company_code="W1", weight_type=2, tons=tons
+        )
     return {"co1": co1, "co2": co2}
 
 
-def department(report, name="เครื่องจักรกลหนัก"):
-    return next(d for d in report["departments"] if d["name"] == name)
+def sites(report):
+    return {s["name"]: s for b in report["businesses"] for s in b["sites"]}
 
 
-def kpi(dep, key):
-    return next(k for k in dep["monthly_kpis"] + dep["breakdown_kpis"] if k["key"] == key)
-
-
-def test_weekly_report_counts_breakdowns_by_date_and_skips_empty_departments(fleet):
+def test_weekly_report_compares_previous_week(fleet):
     report = build_report(report_period("weekly", MONDAY), ["01"], now=NOW)
-
-    assert [d["name"] for d in report["departments"]] == ["เครื่องจักรกลหนัก"]
-    dep = department(report)
-    # 10 พ.ย. + 12 พ.ย. (ปี พ.ศ.) ของสาขา 1 · ไม่นับของสาขา 2
-    assert kpi(dep, "reported")["value"] == 2
-    assert kpi(dep, "reported")["prev"] == 1
-    assert kpi(dep, "closed")["value"] == 1
-    assert kpi(dep, "mttr")["value"] == 6
-    assert [b["closed"] for b in dep["breakdowns"]] == [True, False]
-    assert dep["open_jobs"]["total"] == 1
-    # ตัวเลขรายเดือนเป็นยอดสะสม ไม่เทียบกับช่วงก่อน
-    assert kpi(dep, "repair")["prev"] is None
+    totals = report["totals"]
+    # อะไหล่ + ค่าบริการ + หล่อลื่น (รวมศูนย์ต้นทุน) ไม่รวมน้ำมันเชื้อเพลิงและวัตถุระเบิด
+    assert totals["maintenance"] == {"value": 6200, "prev": 2400}
+    assert totals["fuel"] == {"value": 3050, "prev": 1000}
+    assert totals["litres"] == {"value": 100, "prev": 40}
+    assert totals["explosive"] == {"value": 700, "prev": 0}
+    # ตันมีแค่รายเดือน
+    assert not report["has_tons"]
+    assert totals["baht_per_ton"] == {"value": None, "prev": None}
 
 
 @override_settings(FRONTEND_URL="http://testserver")
-def test_monthly_report_compares_previous_month_and_last_year(fleet):
+def test_monthly_report_compares_previous_month(fleet):
     report = build_report(report_period("monthly", date(2026, 11, 1)), ["01"], now=NOW)
-    repair = kpi(department(report), "repair")
-    assert (repair["value"], repair["prev"], repair["last_year"]) == (1000, 500, 2000)
-    assert kpi(department(report), "fuel_rate")["value"] == 2
-    # ลิงก์เปิด dashboard ด้วยตัวกรองเดียวกับรายงาน
+    assert report["totals"]["maintenance"] == {"value": 1000, "prev": 500}
+    assert report["totals"]["baht_per_ton"] == {"value": 20, "prev": 5}
     assert report["url"] == (
-        "http://testserver/maintenance?company=C01&year=2026&month_from=10&month_to=10"
+        "http://testserver/?company=C01&year=2026&month_from=10&month_to=10&page=machine"
     )
-    assert department(report)["url"].endswith("&car_dep=3")
+
+
+def test_partial_month_compares_same_days_of_previous_month(fleet):
+    from dbapp.reports.period import month_to_date_period
+
+    report = build_report(month_to_date_period(date(2026, 11, 2)), ["01"], now=NOW)
+    # 1–2 พ.ย. เทียบ 1–2 ต.ค. ไม่ใช่ ต.ค. ทั้งเดือน
+    assert report["totals"]["maintenance"] == {"value": 2100, "prev": 600}
+    assert not report["has_tons"]
 
 
 def test_report_without_companies_covers_every_company_except_all_row(fleet):
     report = build_report(report_period("monthly", date(2026, 11, 1)), now=NOW)
     assert report["all_companies"]
-    assert report["companies"] == ["สาขา 1", "สาขา 2"]
+    assert report["companies"] == ["สาขา 1", "สาขา 2", "สาขาว่าง"]
     assert "company=ALL" in report["url"]
-    assert kpi(department(report), "repair")["value"] == 1300
+    assert report["totals"]["maintenance"]["value"] == 1300
+    # บาท/ตันรวมนับเฉพาะแห่งที่มีตัน
+    assert report["totals"]["baht_per_ton"]["value"] == 20
+    # แห่งที่ไม่มียอดไม่ขึ้น · เรียงตามกลุ่มธุรกิจ
+    assert [b["name"] for b in report["businesses"]] == ["ยิปซัม", "หิน"]
+    assert "company=C02" in sites(report)["สาขา 2"]["url"]
 
 
-def test_pdf_renders_thai_report(fleet):
-    for frequency in ("weekly", "monthly"):
-        pdf = render_pdf(build_report(report_period(frequency, MONDAY), now=NOW))
-        assert pdf.startswith(b"%PDF")
+def test_month_totals_match_machine_maintenance_page(fleet):
+    from dbapp.services.machine_maintenance import build_machine_maintenance
+
+    for line in IssueLine.objects.filter(date__month=10):
+        SummaryIssue.objects.create(
+            summary_date=line.date.replace(day=1), branch_company=line.branch_company,
+            car=line.car, kind=line.kind, amount=line.amount,
+        )  # fmt: skip
+    user = User.objects.create_user("root", password="x")
+    UserProfile.objects.create(user=user).branch_company.set(BaseBranchCompany.objects.all())
+    page = build_machine_maintenance(
+        user, "ALL", year=2026, today=date(2026, 11, 1), month_from=10, month_to=10
+    )
+    totals = build_report(report_period("monthly", date(2026, 11, 1)), now=NOW)["totals"]
+    assert totals["maintenance"]["value"] == page["totals"]["maintenance"]
+    assert totals["baht_per_ton"]["value"] == page["totals"]["baht_per_ton"]
+
+
+def test_email_tables_show_previous_amount_difference_and_total(fleet):
+    report = build_report(report_period("weekly", MONDAY), now=NOW)
+    ctx = email_context(report)
+    assert (ctx["current_label"], ctx["prev_label"]) == ("9–15 พ.ย.", "2–8 พ.ย.")
+    maintenance, fuel = ctx["tables"]
+
+    def amounts(row):
+        return row["name"], row["value"], row["prev"], row["diff"], row["pct"]
+
+    rows = [amounts(s) for g in maintenance["groups"] for s in g["sites"]]
+    assert rows == [
+        ("สาขา 1", "6,200", "2,400", "+3,800", "↑ 158%"),
+        ("สาขา 2", "300", "0", "+300", "–"),  # ช่วงก่อนไม่มียอด คิด % ไม่ได้
+    ]
+    assert amounts(maintenance["total"]) == ("รวม", "6,500", "2,400", "+4,100", "↑ 171%")
+    # สาขา 2 ไม่มีน้ำมัน จึงไม่ขึ้นในตารางน้ำมัน
+    assert [s["name"] for g in fuel["groups"] for s in g["sites"]] == ["สาขา 1"]
+    body = email_body(report)
+    assert "- สาขา 1: 6,200 · 2–8 พ.ย. 2,400 · ผลต่าง +3,800 (↑ 158%)" in body
+    assert "รวม: 6,500 · 2–8 พ.ย. 2,400 · ผลต่าง +4,100 (↑ 171%)" in body
+
+
+def test_column_labels():
+    assert report_period("monthly", date(2026, 1, 1)).column_labels == ("ธ.ค. 2568", "พ.ย. 2568")
+    week = report_period("weekly", date(2026, 12, 7))
+    assert week.column_labels == ("30 พ.ย.–6 ธ.ค.", "23–29 พ.ย.")
+
+
+def test_weekly_link_covers_both_months_when_week_spans_them(fleet):
+    report = build_report(report_period("weekly", date(2026, 12, 7)), now=NOW)  # 30 พ.ย.–6 ธ.ค.
+    assert "month_from=11&month_to=12" in report["url"]
+
+
+@pytest.mark.parametrize("plex", [False, True])
+def test_pdf_renders_thai_report(fleet, monkeypatch, plex):
+    from dbapp.reports import pdf
+
+    if plex:  # เครื่องที่ไม่มีฟอนต์ Angsana New
+        monkeypatch.setenv("WINDIR", "no-such-folder")
+    pdf.font_files.cache_clear()
+    for period in (
+        report_period("weekly", MONDAY),
+        report_period("monthly", MONDAY),
+        report_period("weekly", date(2020, 1, 6)),  # ไม่มีข้อมูลเลย
+    ):
+        assert pdf.render_pdf(build_report(period, now=NOW)).startswith(b"%PDF")
+    pdf.font_files.cache_clear()
+
+
+def test_pdf_rows_are_daily_for_week_and_match_registry_for_month(fleet):
+    from dbapp.services.machine_maintenance_detail import build_registry
+
+    week = build_report(report_period("weekly", MONDAY), now=NOW)
+    assert [label for _, label in week["buckets"]][::6] == ["จ. 9 พ.ย.", "อา. 15 พ.ย."]
+    days = {r["bucket"].day for r in week["issue_rows"]}
+    assert days == {9, 10, 11, 12, 15}
+
+    for line in IssueLine.objects.filter(date__month=10):
+        SummaryIssue.objects.create(
+            summary_date=line.date.replace(day=1), branch_company=line.branch_company,
+            car=line.car, kind=line.kind, amount=line.amount,
+        )  # fmt: skip
+    user = User.objects.create_user("root", password="x")
+    UserProfile.objects.create(user=user).branch_company.set(BaseBranchCompany.objects.all())
+    registry = build_registry(user, "ALL", 2026, date(2026, 11, 1), 10, 10)["rows"]
+    rows = build_report(report_period("monthly", date(2026, 11, 1)), now=NOW)["issue_rows"]
+    assert {(r["site_id"], r["machine_group_id"], r["amounts"]["parts"]) for r in rows} == {
+        (r["site_id"], r["machine_group_id"], r["amounts"]["parts"]) for r in registry
+    }
 
 
 def subscribe(email, companies=(), **fields):
@@ -164,20 +254,23 @@ def test_send_reports_emails_pdf_once_per_period(fleet):
     filename, content, mimetype = message.attachments[0]
     assert filename == "fleet-report-weekly-2026-11-09.pdf"
     assert mimetype == "application/pdf" and content.startswith(b"%PDF")
-    assert "เครื่องจักรกลหนัก" in message.body
-    # เนื้ออีเมลมีแค่ลิงก์ช่วงรายงานกับทั้งปี (ลิงก์รายแผนกอยู่ใน PDF)
+    # รวมทุกบริษัท 6,500 เทียบ 2,400 ของสัปดาห์ก่อน
+    assert "ค่าซ่อมบำรุง: 6,500 บาท (↑ 171% จากสัปดาห์ก่อน)" in message.body
+    assert "เทียบ 9–15 พ.ย. 2569 กับ 2–8 พ.ย. 2569" in message.body
+    assert "ใบเบิกล่าสุดในระบบ: 16 พ.ย. 2569" in message.body
+    # เนื้ออีเมลมีแค่ลิงก์ช่วงรายงานกับทั้งปี (ลิงก์รายแห่งอยู่ใน HTML)
     assert message.body.count("http://") == 2
-    assert "company=ALL&year=2026&month_from=11&month_to=11\n" in message.body
+    assert "company=ALL&year=2026&month_from=11&month_to=11&page=machine\n" in message.body
     assert "ดูทั้งปี 2569 (ม.ค. – พ.ย.): " in message.body
-    assert "company=ALL&year=2026&month_from=1&month_to=11\n" in message.body
+    assert "company=ALL&year=2026&month_from=1&month_to=11&page=machine\n" in message.body
     # ลิงก์อยู่ใต้หัวเรื่องและขอบเขตรายงานเลย
     assert message.body.splitlines()[3].startswith("เปิด dashboard 9–15 พ.ย. 2569: http")
     html = message.alternatives[0][0]
     assert message.alternatives[0][1] == "text/html"
-    assert "แยกตามแผนก" in html and "เครื่องจักรกลหนัก" in html
+    assert "ค่าซ่อมบำรุงแยกตามแห่ง" in html and "ยิปซัม" in html
     assert "month_from=1&amp;month_to=11" in html
-    # ชื่อแผนกในตาราง HTML เป็นลิงก์ไปแผนกนั้น
-    assert "month_to=11&amp;car_dep=3" in html
+    # ชื่อแห่งในตาราง HTML เป็นลิงก์ไปแห่งนั้น
+    assert "/?company=C01&amp;" in html
     assert ReportSubscription.objects.get(email="all@example.com").last_weekly_period == date(
         2026, 11, 9
     )
@@ -209,6 +302,25 @@ def test_one_failed_recipient_does_not_stop_the_others(fleet, monkeypatch):
     assert ReportSubscription.objects.get(email="broken@example.com").last_monthly_period is None
 
 
+def test_first_of_month_on_monday_sends_only_monthly(fleet, capsys):
+    subscribe("both@example.com")
+    subscribe("weekly-only@example.com", monthly=False)
+    first = "2027-02-01"  # วันจันทร์
+
+    call_command("send_fleet_reports", "weekly", "--date", first)
+    assert [m.to for m in mail.outbox] == [["weekly-only@example.com"]]
+    assert "ได้รายงานรายเดือนแทน" in capsys.readouterr().out
+
+    call_command("send_fleet_reports", "monthly", "--date", first)
+    assert [m.to for m in mail.outbox[1:]] == [["both@example.com"]]
+
+    # สัปดาห์ถัดไปกลับมาส่งรายสัปดาห์ตามปกติ
+    assert len(send_reports("weekly", today=date(2027, 2, 8), now=NOW).sent) == 2
+
+    # --force = สั่งส่งเอง ส่งทุกคน
+    assert len(send_reports("weekly", today=date(2027, 2, 1), now=NOW, force=True).sent) == 2
+
+
 def test_command_output_writes_pdf_without_sending(fleet, tmp_path):
     subscribe("all@example.com")
     call_command("send_fleet_reports", "monthly", "--date", "2026-11-01", "--output", tmp_path)
@@ -236,10 +348,10 @@ def test_email_link_logs_in_matching_user_once(fleet):
     send_reports("weekly", today=MONDAY, now=datetime.now())
     body = mail.outbox[0].body
     token, next_url = AUTO_LOGIN.search(body).groups()
-    assert unquote(next_url).startswith("/maintenance?company=ALL&year=2026")
+    assert unquote(next_url).startswith("/?company=ALL&year=2026")
     assert "เข้าสู่ระบบให้อัตโนมัติในชื่อ somchai" in body
     assert "<b>somchai</b>" in mail.outbox[0].alternatives[0][0]
-    # ลิงก์ใน PDF เป็นลิงก์ปกติ (PDF มักถูกส่งต่อ)
+    # PDF ไม่มีลิงก์เข้าสู่ระบบ (PDF มักถูกส่งต่อ)
     assert b"auto-login" not in mail.outbox[0].attachments[0][1]
 
     client, res = login_with(unquote(token))
@@ -402,7 +514,11 @@ def test_month_to_date_period():
 
     p = month_to_date_period(date(2026, 12, 4))
     assert (p.start, p.end) == (date(2026, 12, 1), date(2026, 12, 4))
-    assert (p.prev_start, p.prev_end) == (date(2026, 11, 1), date(2026, 11, 30))
-    assert p.is_partial and p.prev_month == (2026, 11)
-    assert not month_to_date_period(date(2026, 12, 31)).is_partial
+    assert (p.prev_start, p.prev_end) == (date(2026, 11, 1), date(2026, 11, 4))
+    assert p.is_partial and p.prev_label == "1–4 พ.ย. 2569"
+    # ครบเดือนแล้ว เทียบเต็มเดือน
+    full = month_to_date_period(date(2026, 12, 31))
+    assert not full.is_partial and full.prev_end == date(2026, 11, 30)
+    # เดือนก่อนสั้นกว่า: ถึงสิ้นเดือนก่อน
+    assert month_to_date_period(date(2026, 3, 30)).prev_end == date(2026, 2, 28)
     assert not report_period("monthly", date(2026, 12, 1)).is_partial

@@ -1,10 +1,8 @@
 """ช่วงเวลาของรายงาน
 
 - รายสัปดาห์: จันทร์-อาทิตย์ของสัปดาห์ที่แล้ว เทียบกับสัปดาห์ก่อนหน้า
-- รายเดือน: เดือนที่แล้วทั้งเดือน เทียบกับเดือนก่อนหน้า
-
-ค่าซ่อม/น้ำมัน/ชั่วโมงทำงานในฐานข้อมูลเก็บเป็นรายเดือน รายงานรายสัปดาห์จึงแสดงเป็น
-"ยอดสะสมเดือนนี้" ส่วนการแจ้งซ่อม/ปิดงานมีวันที่จริง นับรายสัปดาห์ได้
+- รายเดือน: เดือนที่แล้วทั้งเดือน เทียบกับเดือนก่อนหน้าทั้งเดือน
+- เดือนนี้ที่ยังไม่จบ (ปุ่มส่งรายงาน): วันที่ 1 ถึงวันนี้ เทียบกับจำนวนวันเท่ากันของเดือนก่อน
 """
 
 import calendar
@@ -23,6 +21,7 @@ MONTHS_TH = [
     "มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน",
     "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม",
 ]  # fmt: skip
+WEEKDAYS_SHORT_TH = ["จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส.", "อา."]
 BUDDHIST_ERA_OFFSET = 543
 
 
@@ -31,11 +30,27 @@ def thai_date(d):
 
 
 def thai_range(start, end):
+    if start == end:
+        return thai_date(end)
     if (start.year, start.month) == (end.year, end.month):
         return f"{start.day}–{thai_date(end)}"
     if start.year == end.year:
         return f"{start.day} {MONTHS_SHORT_TH[start.month - 1]} – {thai_date(end)}"
     return f"{thai_date(start)} – {thai_date(end)}"
+
+
+def _short_range(start, end):
+    """ช่วงวันที่ไม่มีปี สำหรับหัวคอลัมน์"""
+    last = f"{end.day} {MONTHS_SHORT_TH[end.month - 1]}"
+    if start == end:
+        return last
+    if start.month == end.month:
+        return f"{start.day}–{last}"
+    return f"{start.day} {MONTHS_SHORT_TH[start.month - 1]}–{last}"
+
+
+def thai_month_short(d):
+    return f"{MONTHS_SHORT_TH[d.month - 1]} {d.year + BUDDHIST_ERA_OFFSET}"
 
 
 def thai_month(year, month):
@@ -56,7 +71,7 @@ class ReportPeriod:
     end: date  # วันสุดท้าย (รวมวันนี้ด้วย)
     prev_start: date
     prev_end: date
-    # ตัวเลขรายเดือน (ค่าซ่อม น้ำมัน ชั่วโมง): ปี + เดือน
+    # ปี + เดือนของวันสุดท้าย (ตัวกรองของหน้าเว็บเป็นรายเดือน)
     year: int
     month: int
 
@@ -86,27 +101,31 @@ class ReportPeriod:
         return "สัปดาห์ก่อน" if self.is_weekly else "เดือนก่อน"
 
     @property
-    def last_year_start(self):
-        # รายสัปดาห์: ถอย 52 สัปดาห์ ได้วันจันทร์-อาทิตย์เหมือนกัน
-        return self.start - timedelta(weeks=52) if self.is_weekly else shift_year(self.start, -1)
+    def column_labels(self):
+        """หัวคอลัมน์ (ช่วงนี้, ช่วงก่อน) เช่น ("พ.ย. 2569", "ต.ค. 2569") หรือ ("1–9 ธ.ค.", "1–9 พ.ย.")"""
+        spans = ((self.start, self.end), (self.prev_start, self.prev_end))
+        if self.is_weekly or self.is_partial:
+            return tuple(_short_range(a, b) for a, b in spans)
+        return tuple(thai_month_short(a) for a, _ in spans)
 
     @property
-    def last_year_end(self):
-        return self.end - timedelta(weeks=52) if self.is_weekly else shift_year(self.end, -1)
+    def range_label(self):
+        """ช่วงของรายงานใน PDF: เต็มเดือน = "พ.ย. 2569" นอกนั้นเป็นช่วงวันที่"""
+        if self.is_weekly or self.is_partial:
+            return thai_range(self.start, self.end)
+        return thai_month_short(self.start)
 
     @property
-    def monthly_label(self):
-        """ป้ายของตัวเลขรายเดือน"""
-        if self.is_weekly:
-            return f"ยอดสะสมเดือน{thai_month(self.year, self.month)} ถึง {thai_date(self.end)}"
-        if self.is_partial:
-            return f"ยอดสะสมเดือน{thai_month(self.year, self.month)} ถึง {thai_date(self.end)}"
-        return f"เดือน{thai_month(self.year, self.month)}"
+    def compare_label(self):
+        """ช่วงที่เทียบกัน เช่น "เทียบ 1–9 ธ.ค. 2569 กับ 1–9 พ.ย. 2569" """
+        return f"เทียบ {self.range_label if self.is_partial else self.label} กับ {self.prev_label}"
 
     @property
-    def prev_month(self):
-        """(ปี, เดือน) ก่อนหน้า สำหรับเทียบตัวเลขรายเดือน (เฉพาะรายงานรายเดือน)"""
-        return (self.year, self.month - 1) if self.month > 1 else (self.year - 1, 12)
+    def prev_label(self):
+        """ช่วงที่ใช้เทียบ เช่น 1–9 พ.ย. 2569 หรือ พฤศจิกายน 2569"""
+        if self.is_weekly or self.is_partial:
+            return thai_range(self.prev_start, self.prev_end)
+        return thai_month(self.prev_start.year, self.prev_start.month)
 
 
 def report_period(frequency, today):
@@ -127,9 +146,13 @@ def report_period(frequency, today):
 
 
 def month_to_date_period(today):
-    """เดือนนี้ตั้งแต่วันที่ 1 ถึง today เทียบกับเดือนก่อนทั้งเดือน (ปุ่มส่งรายงานบน dashboard)"""
+    """เดือนนี้ตั้งแต่วันที่ 1 ถึง today เทียบกับจำนวนวันเท่ากันของเดือนก่อน (ปุ่มส่งรายงาน)
+
+    today เป็นวันสิ้นเดือน = ครบเดือน เทียบกับเดือนก่อนทั้งเดือน
+    """
     start = today.replace(day=1)
     prev_end = start - timedelta(days=1)
-    return ReportPeriod(
-        MONTHLY, start, today, prev_end.replace(day=1), prev_end, today.year, today.month
-    )
+    prev_start = prev_end.replace(day=1)
+    if today.day < calendar.monthrange(today.year, today.month)[1]:
+        prev_end = prev_end.replace(day=min(today.day, prev_end.day))
+    return ReportPeriod(MONTHLY, start, today, prev_start, prev_end, today.year, today.month)
