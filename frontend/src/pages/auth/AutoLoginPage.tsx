@@ -11,15 +11,19 @@ import { AuthShell } from './AuthShell'
 function safeNext(value: string | null) {
   if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return '/'
   // อีเมลรายงานรุ่นก่อนชี้ไปหน้าแรก "/?company=..&month_from=.." ซึ่งตอนนั้นเป็นหน้า Maintenance
-  // ตอนนี้หน้าแรกเป็น Machine Maintenance แล้ว ส่งต่อไป /maintenance (อีเมลใหม่ชี้ /maintenance ตรง ๆ)
-  if (value.startsWith('/?') && new URLSearchParams(value.slice(2)).has('month_from')) {
-    return `/maintenance${value.slice(1)}`
+  // ตอนนี้หน้าแรกเป็น Machine Maintenance แล้ว ส่งต่อไป /maintenance
+  // อีเมลใหม่ตั้งใจเปิด Machine Maintenance จึงใส่ page=machine กำกับไว้ (dashboard_url ฝั่ง backend)
+  if (value.startsWith('/?')) {
+    const query = new URLSearchParams(value.slice(2))
+    if (query.has('month_from') && query.get('page') !== 'machine') {
+      return `/maintenance${value.slice(1)}`
+    }
   }
   return value
 }
 
 /**
- * ลิงก์ในอีเมลรายงาน: /auto-login?token=...&next=/maintenance?company=...
+ * ลิงก์ในอีเมลรายงาน: /auto-login?token=...&next=/?company=...&page=machine
  * login ด้วย POST จากหน้านี้ (ไม่ใช่ตอนเปิดลิงก์) ระบบสแกนลิงก์ของอีเมลจึงใช้ token ไม่ได้
  */
 export function AutoLoginPage() {

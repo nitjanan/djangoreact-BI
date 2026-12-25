@@ -60,7 +60,13 @@ class Command(Utf8OutputCommand):
             self.stdout.write(self.style.SUCCESS(f"  ส่งแล้ว {len(result.sent)} คน"))
         if result.skipped:
             self.stdout.write(f"  ข้าม {len(result.skipped)} คน (ส่งช่วงนี้ไปแล้ว ใช้ --force เพื่อส่งซ้ำ)")
-        if output is None and not (result.sent or result.skipped or result.failed):
+        if result.monthly_instead:
+            self.stdout.write(
+                f"  ไม่ส่งรายสัปดาห์ {len(result.monthly_instead)} คน (วันที่ 1 ได้รายงานรายเดือนแทน)"
+            )
+        if output is None and not (
+            result.sent or result.skipped or result.failed or result.monthly_instead
+        ):
             self.stdout.write("  ยังไม่มีผู้รับ: เพิ่มได้ที่ Admin > ผู้รับรายงานทางอีเมล")
         if result.failed:
             for email, error in result.failed:

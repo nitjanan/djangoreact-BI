@@ -36,7 +36,8 @@
       <td width="33%" valign="top" style="padding:0 {% if not forloop.last %}8px{% else %}0{% endif %} 0 0;">
         <div style="background:#f3f8f8;border-radius:10px;padding:14px 14px;">
           <div style="font-size:13px;color:#5b6f72;">{{ t.label }}</div>
-          <div style="font-size:22px;font-weight:bold;color:#0b4f5c;margin-top:4px;">{{ t.value }}</div>
+          <div style="font-size:19px;font-weight:bold;color:#0b4f5c;margin-top:4px;white-space:nowrap;">{{ t.value }}</div>
+          {% if t.detail %}<div style="font-size:12px;color:#5b6f72;margin-top:2px;">{{ t.detail }}</div>{% endif %}
           <div style="font-size:12px;color:{{ t.note_color|default:'#5b6f72' }};margin-top:2px;">{{ t.note }}</div>
         </div>
       </td>
@@ -44,39 +45,50 @@
     </tr></table>
   </td></tr>
 
-  <!-- ตารางรายแผนก -->
+  <!-- ตารางรายแห่ง จัดกลุ่มตามธุรกิจ มียอดช่วงก่อน ผลต่าง และบรรทัดรวม -->
+  {% for t in tables %}
   <tr><td style="padding:20px 28px 4px;">
-    <div style="font-size:16px;font-weight:bold;color:#0b4f5c;margin-bottom:8px;">แยกตามแผนก</div>
-    {% if rows %}
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:14px;">
+    <div style="font-size:16px;font-weight:bold;color:#0b4f5c;margin-bottom:8px;">{{ t.title }}</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:13px;">
       <tr style="color:#5b6f72;font-size:12px;">
-        <td style="padding:8px 6px;border-bottom:2px solid #d6e3e3;">แผนก</td>
-        <td align="right" style="padding:8px 6px;border-bottom:2px solid #d6e3e3;">ค่าซ่อม (บาท)</td>
-        <td align="right" style="padding:8px 6px;border-bottom:2px solid #d6e3e3;">แจ้งซ่อมใหม่</td>
-        <td align="right" style="padding:8px 6px;border-bottom:2px solid #d6e3e3;">งานค้าง</td>
-        <td align="right" style="padding:8px 6px;border-bottom:2px solid #d6e3e3;">ควรจับตา</td>
+        <td style="padding:8px 5px;border-bottom:2px solid #d6e3e3;white-space:nowrap;">แห่ง (บาท)</td>
+        <td align="right" style="padding:8px 5px;border-bottom:2px solid #d6e3e3;white-space:nowrap;">{{ current_label }}</td>
+        <td align="right" style="padding:8px 5px;border-bottom:2px solid #d6e3e3;white-space:nowrap;">{{ prev_label }}</td>
+        <td align="right" style="padding:8px 5px;border-bottom:2px solid #d6e3e3;white-space:nowrap;">ผลต่าง</td>
+        <td align="right" style="padding:8px 5px;border-bottom:2px solid #d6e3e3;white-space:nowrap;">%</td>
+        {% if t.show_tons %}<td align="right" style="padding:8px 5px;border-bottom:2px solid #d6e3e3;white-space:nowrap;">บาท/ตัน</td>{% endif %}
       </tr>
-      {% for r in rows %}
+      {% for g in t.groups %}
+      <tr><td colspan="{{ t.columns }}" style="padding:7px 5px;background:#f3f8f8;color:#0b4f5c;font-weight:bold;">{{ g.name }}</td></tr>
+      {% for s in g.sites %}
       <tr>
-        <td style="padding:9px 6px;border-bottom:1px solid #e6eeee;"><a href="{{ r.url }}" style="color:#0b6f80;font-weight:bold;text-decoration:underline;">{{ r.name }}</a></td>
-        <td align="right" style="padding:9px 6px;border-bottom:1px solid #e6eeee;white-space:nowrap;">
-          {{ r.repair }}{% if r.change %}<div style="font-size:11px;color:{{ r.change_color }};">{{ r.change }}</div>{% endif %}
-        </td>
-        <td align="right" style="padding:9px 6px;border-bottom:1px solid #e6eeee;">{{ r.new_jobs }}</td>
-        <td align="right" style="padding:9px 6px;border-bottom:1px solid #e6eeee;">{{ r.open_jobs }}</td>
-        <td align="right" style="padding:9px 6px;border-bottom:1px solid #e6eeee;">{{ r.watch }}</td>
+        <td style="padding:9px 5px;border-bottom:1px solid #e6eeee;"><a href="{{ s.url }}" style="color:#0b6f80;font-weight:bold;text-decoration:underline;">{{ s.name }}</a></td>
+        <td align="right" style="padding:9px 5px;border-bottom:1px solid #e6eeee;white-space:nowrap;">{{ s.value }}</td>
+        <td align="right" style="padding:9px 5px;border-bottom:1px solid #e6eeee;white-space:nowrap;color:#5b6f72;">{{ s.prev }}</td>
+        <td align="right" style="padding:9px 5px;border-bottom:1px solid #e6eeee;white-space:nowrap;color:{{ s.color }};">{{ s.diff }}</td>
+        <td align="right" style="padding:9px 5px;border-bottom:1px solid #e6eeee;white-space:nowrap;color:{{ s.color }};">{{ s.pct }}</td>
+        {% if t.show_tons %}<td align="right" style="padding:9px 5px;border-bottom:1px solid #e6eeee;white-space:nowrap;">{{ s.per_ton.value }}</td>{% endif %}
       </tr>
       {% endfor %}
+      {% endfor %}
+      <tr>
+        <td style="padding:10px 5px;border-top:2px solid #0b4f5c;font-weight:bold;white-space:nowrap;">{{ t.total.name }}</td>
+        <td align="right" style="padding:10px 5px;border-top:2px solid #0b4f5c;font-weight:bold;white-space:nowrap;">{{ t.total.value }}</td>
+        <td align="right" style="padding:10px 5px;border-top:2px solid #0b4f5c;font-weight:bold;white-space:nowrap;color:#5b6f72;">{{ t.total.prev }}</td>
+        <td align="right" style="padding:10px 5px;border-top:2px solid #0b4f5c;font-weight:bold;white-space:nowrap;color:{{ t.total.color }};">{{ t.total.diff }}</td>
+        <td align="right" style="padding:10px 5px;border-top:2px solid #0b4f5c;font-weight:bold;white-space:nowrap;color:{{ t.total.color }};">{{ t.total.pct }}</td>
+        {% if t.show_tons %}<td align="right" style="padding:10px 5px;border-top:2px solid #0b4f5c;font-weight:bold;white-space:nowrap;">{{ t.total.per_ton.value }}</td>{% endif %}
+      </tr>
     </table>
-    {% else %}
-    <div style="font-size:14px;color:#5b6f72;">ไม่มีข้อมูลในช่วงนี้</div>
-    {% endif %}
   </td></tr>
+  {% empty %}
+  <tr><td style="padding:20px 28px 4px;font-size:14px;color:#5b6f72;">ไม่มีข้อมูลในช่วงนี้</td></tr>
+  {% endfor %}
 
   <!-- คำอธิบาย -->
   <tr><td style="padding:14px 28px 6px;font-size:12px;line-height:1.7;color:#5b6f72;">
     {% for line in notes %}<div>{{ line }}</div>{% endfor %}
-    <div style="margin-top:6px;">รายละเอียดทั้งหมด (งานค้าง รถที่ควรจับตา และค่าซ่อมสูงสุด) อยู่ในไฟล์ PDF ที่แนบมา</div>
+    <div style="margin-top:6px;">{{ pdf_note }}</div>
   </td></tr>
 
   {% if login %}
@@ -85,7 +97,7 @@
     <div style="background:#fff6e5;border:1px solid #f3d9a4;border-radius:8px;padding:12px 14px;font-size:13px;line-height:1.6;color:#6b4e16;">
       ปุ่มในอีเมลนี้จะเข้าสู่ระบบให้อัตโนมัติในชื่อ <b>{{ login.username }}</b>
       ใช้ได้ครั้งเดียว ภายในวันที่ {{ login.expires }}<br>
-      กรุณาอย่าส่งต่ออีเมลนี้ · ลิงก์ในไฟล์ PDF ต้องเข้าสู่ระบบด้วยรหัสผ่านตามปกติ
+      กรุณาอย่าส่งต่ออีเมลนี้
     </div>
   </td></tr>
   {% endif %}

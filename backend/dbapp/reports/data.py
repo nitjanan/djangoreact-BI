@@ -1,31 +1,32 @@
-"""รวบรวมตัวเลขของรายงาน (ใช้ฟังก์ชันเดียวกับหน้า dashboard ตัวเลขจึงตรงกัน)"""
+"""รวบรวมตัวเลขของรายงานจากข้อมูลชุดเดียวกับหน้า Machine Maintenance
 
-from datetime import datetime
+ยอดเงิน/ลิตรมาจากบรรทัดใบเบิก (issue_line) ซึ่งมีวันที่จริง จึงตัดช่วงรายสัปดาห์ได้
+ผลรวมทั้งเดือนเท่ากับ sum_issue ที่หน้าเว็บใช้ · ตันมีเฉพาะยอดรายเดือน บาท/ตันจึงมีเฉพาะ
+รายงานเต็มเดือน
+"""
+
+from collections import defaultdict
+from datetime import datetime, timedelta
 from urllib.parse import urlencode
 
 from django.conf import settings
-from django.db.models import Q
+from django.db.models import Max, Q, Sum
 
-from dbapp.models import BaseBranchCompany, BaseCarDepartment, SummaryMaintenance
-from dbapp.services.dashboard import (
-    ALL_COMPANIES,
-    MA_TYPE_BREAKDOWN,
-    build_car_table,
-    cal_mean,
-    fuel_spec,
-    last_synced_at,
-    period_filter,
-    repair_hours,
-    to_gregorian,
-    unit_noun,
+from dbapp.models import BaseBranchCompany, BusinessGroup, IssueLine, MachineGroup
+from dbapp.services.dashboard import ALL_COMPANIES, last_synced_at
+from dbapp.services.machine_maintenance import (
+    BUSINESS_ORDER,
+    EXPLOSIVE,
+    FUEL,
+    KINDS,
+    MAINTENANCE_KINDS,
+    tons_by_branch,
 )
-from dbapp.services.open_jobs import build_open_jobs
-from dbapp.services.watchlist import build_watchlist
 
-from .period import BUDDHIST_ERA_OFFSET, MONTHS_SHORT_TH, shift_year
+from .period import BUDDHIST_ERA_OFFSET, MONTHS_SHORT_TH, WEEKDAYS_SHORT_TH, thai_month_short
 
-TOP_ROWS = 10
-BREAKDOWN_ROWS = 15
+# ใบเบิกหมวดน้ำมันมีของที่ไม่ใช่น้ำมันปน (เช่น ถังเปล่า) นับเป็นลิตรเฉพาะหน่วยลิตร เหมือน sum_issue
+LITRE_UNIT = "ลิตร"
 
 
 def all_company_ids():
@@ -36,252 +37,185 @@ def all_company_ids():
     )
 
 
-def _date_range(field, start, end):
-    """ช่วงวันที่ รวมแถวที่กรอกปีเป็น พ.ศ. (เช่น 2569) ด้วย"""
-    be = (shift_year(start, BUDDHIST_ERA_OFFSET), shift_year(end, BUDDHIST_ERA_OFFSET))
-    return Q(**{f"{field}__date__range": (start, end)}) | Q(**{f"{field}__date__range": be})
+def _lines(company_ids, start, end):
+    return IssueLine.objects.filter(branch_company_id__in=company_ids, date__range=(start, end))
 
 
-def breakdown_stats(base, start, end, with_rows=False):
-    """ใบแจ้งซ่อมประเภท "ซ่อม": แจ้งในช่วงนี้กี่ใบ ปิดงานกี่ใบ เวลาซ่อมเฉลี่ยของใบที่ปิด"""
-    qs = SummaryMaintenance.objects.filter(**base, ma_type=MA_TYPE_BREAKDOWN)
-    reported = qs.filter(_date_range("reported_at", start, end))
-    durations = [
-        h
-        for r, f in qs.filter(_date_range("finished_at", start, end)).values_list(
-            "reported_at", "finished_at"
-        )
-        if (h := repair_hours(r, f)) is not None
-    ]
-    stats = {
-        "reported": reported.count(),
-        "closed": len(durations),
-        "mttr": cal_mean(durations),
-    }
-    if with_rows:
-        stats["rows"] = [
-            {
-                "reported_at": to_gregorian(r["reported_at"]),
-                "code": r["car__code"] or "",
-                "name": r["car__name"] or "",
-                "company": r["branch_company__name"] or "",
-                "broke_reason": r["broke_reason"] or "",
-                "closed": r["finished_at"] is not None or bool(r["is_complete"]),
-            }
-            for r in reported.order_by("reported_at").values(
-                "reported_at",
-                "finished_at",
-                "is_complete",
-                "car__code",
-                "car__name",
-                "branch_company__name",
-                "broke_reason",
-            )[:BREAKDOWN_ROWS]
-        ]
-    return stats
+def _pair(value, prev):
+    """ยอดช่วงนี้คู่กับช่วงก่อน"""
+    return {"value": value, "prev": prev}
 
 
-def _kpi(key, label, unit, value, prev=None, last_year=None, digits=0, lower_is_better=True):
-    return {
-        "key": key,
-        "label": label,
-        "unit": unit,
-        "value": value,
-        "prev": prev,
-        "last_year": last_year,
-        "digits": digits,
-        "lower_is_better": lower_is_better,
-    }
-
-
-def _monthly_kpis(period, cur, prev, last_year, fuel):
-    """ตัวเลขรายเดือน: รายสัปดาห์เทียบไม่ได้ (ยอดสะสมยังไม่ครบเดือน) จึงไม่มีตัวเทียบ"""
-
-    def pick(totals, key):
-        if totals is None:
-            return None
-        # อัตราเชื้อเพลิง 0 = ไม่มีชั่วโมง/ระยะทางให้หาร ไม่ใช่ "ไม่ใช้น้ำมัน"
-        if key == fuel["field"]:
-            return totals[key] or None
-        return totals[key]
-
-    if period.is_weekly:
-        prev = last_year = None
-    return [
-        _kpi(
-            "repair",
-            "ค่าซ่อม",
-            "บาท",
-            cur["repair_total"],
-            pick(prev, "repair_total"),
-            pick(last_year, "repair_total"),
-        ),
-        _kpi(
-            "oil",
-            "น้ำมัน",
-            "ลิตร",
-            cur["oil_total"],
-            pick(prev, "oil_total"),
-            pick(last_year, "oil_total"),
-        ),
-        _kpi(
-            "work",
-            "ชั่วโมงทำงาน",
-            "ชม.",
-            cur["work_total"],
-            pick(prev, "work_total"),
-            pick(last_year, "work_total"),
-            lower_is_better=False,
-        ),
-        _kpi(
-            "fuel_rate",
-            "อัตราเชื้อเพลิง",
-            fuel["unit"],
-            pick(cur, fuel["field"]),
-            pick(prev, fuel["field"]),
-            pick(last_year, fuel["field"]),
-            digits=2,
-        ),
-    ]
-
-
-def _breakdown_kpis(cur, prev, last_year):
-    return [
-        _kpi("reported", "แจ้งซ่อม", "ใบ", cur["reported"], prev["reported"], last_year["reported"]),
-        _kpi(
-            "closed",
-            "ซ่อมเสร็จ",
-            "ใบ",
-            cur["closed"],
-            prev["closed"],
-            last_year["closed"],
-            lower_is_better=False,
-        ),
-        _kpi("mttr", "เวลาซ่อมเฉลี่ย", "ชม.", cur["mttr"], prev["mttr"], last_year["mttr"], 1),
-    ]
-
-
-def build_department(dep, period, company_ids, now):
-    car_dep_id = dep.id
-    noun = unit_noun(car_dep_id, False)
-    fuel = fuel_spec(car_dep_id)
-    month = range(period.month, period.month + 1)
-
-    _, cur = build_car_table(car_dep_id, period.year, company_ids, None, month)
-    prev = last_year = None
-    if not period.is_weekly:
-        prev_year, prev_month = period.prev_month
-        _, prev = build_car_table(
-            car_dep_id, prev_year, company_ids, None, range(prev_month, prev_month + 1)
-        )
-        _, last_year = build_car_table(car_dep_id, period.year - 1, company_ids, None, month)
-
-    base = {"car_dep_id": car_dep_id, "branch_company_id__in": company_ids}
-    breakdowns = breakdown_stats(base, period.start, period.end, with_rows=True)
-    breakdowns_prev = breakdown_stats(base, period.prev_start, period.prev_end)
-    breakdowns_last_year = breakdown_stats(base, period.last_year_start, period.last_year_end)
-
-    # ตั้งแต่ต้นปีถึงเดือนของรายงาน: ใช้จัดอันดับรถ (เดือนเดียวข้อมูลน้อยเกินไป)
-    ytd = range(1, period.month + 1)
-    ytd_rows, _ = build_car_table(car_dep_id, period.year, company_ids, None, ytd)
-    open_jobs = build_open_jobs(base, now=now)
-    watchlist = build_watchlist(
-        ytd_rows,
-        {**base, **period_filter(period.year, ytd)},
-        open_jobs,
-        noun,
-        fuel,
+def _site_amounts(company_ids, start, end):
+    """{แห่ง: {หมวด: บาท, "litres": ลิตร}}"""
+    result = defaultdict(lambda: defaultdict(float))
+    rows = (
+        _lines(company_ids, start, end)
+        .order_by()
+        .values("branch_company_id", "kind")
+        .annotate(amount=Sum("amount"), litres=Sum("qty", filter=Q(kind=FUEL, unit=LITRE_UNIT)))
     )
+    for r in rows:
+        site = result[r["branch_company_id"]]
+        site[r["kind"]] += float(r["amount"] or 0)
+        site["litres"] += float(r["litres"] or 0)
+    return result
 
-    if not ytd_rows and not open_jobs["total"] and not breakdowns["reported"]:
-        return None
 
-    top_cost = sorted(
-        (r for r in ytd_rows if r["work_total"] > 0 and r["repair_total"] > 0),
-        key=lambda r: r["repair_cost_per_hr"],
-        reverse=True,
-    )[:TOP_ROWS]
+def _maintenance(amounts):
+    return sum(amounts[k] for k in MAINTENANCE_KINDS)
 
+
+def _baht_per_ton(rows):
+    """[(ค่าซ่อม, ตัน)] -> บาท/ตัน นับเฉพาะแห่งที่มีทั้งค่าซ่อมและตัน (กติกาเดียวกับหน้าเว็บ)"""
+    rated = [(m, t) for m, t in rows if m and t]
+    tons = sum(t for _, t in rated)
+    return sum(m for m, _ in rated) / tons if tons else None
+
+
+def _site_tons(branches, start, end):
     return {
-        "id": car_dep_id,
-        "name": dep.name,
-        "noun": noun,
-        "fuel": {"field": fuel["field"], "unit": fuel["unit"], "label": fuel["label"]},
-        "car_count": len(ytd_rows),
-        "monthly_kpis": _monthly_kpis(period, cur, prev, last_year, fuel),
-        "breakdown_kpis": _breakdown_kpis(breakdowns, breakdowns_prev, breakdowns_last_year),
-        "breakdowns": breakdowns["rows"],
-        "breakdown_count": breakdowns["reported"],
-        "open_jobs": {
-            "total": open_jobs["total"],
-            "car_count": open_jobs["car_count"],
-            "immobile_car_count": open_jobs["immobile_car_count"],
-            "stale_count": open_jobs["stale_count"],
-            "stale_days": open_jobs["stale_days"],
-            "jobs": open_jobs["jobs"][:TOP_ROWS],
-        },
-        "watchlist": {
-            "count": len(watchlist["cars"]),
-            "cars": watchlist["cars"][:TOP_ROWS],
-        },
-        "top_cost": [
-            {
-                "code": r["code"] or "",
-                "name": r["name"] or "",
-                "company": r["branch_company_name"] or "",
-                "work_total": r["work_total"],
-                "repair_total": r["repair_total"],
-                "repair_cost_per_hr": r["repair_cost_per_hr"],
-            }
-            for r in top_cost
-        ],
+        bid: sum(months.values()) for bid, months in tons_by_branch(branches, start, end).items()
     }
 
 
-def dashboard_url(period, company_code, car_dep=None, whole_year=False):
-    """ลิงก์หน้า Maintenance ที่ตั้งตัวกรองตรงกับรายงาน (ยังไม่ login จะไปหน้า login แล้วกลับมาที่นี่)
+def _issue_rows(company_ids, period):
+    """ยอดเบิกของช่วงนี้ต่อ เดือนหรือวัน/แห่ง/กลุ่มเครื่องจักร (ทะเบียนที่รายงานผู้บริหาร PDF ใช้)
 
-    หน้าแรก "/" เป็น Machine Maintenance แล้ว หน้า Maintenance อยู่ที่ /maintenance
-
-    whole_year: ต้นปีถึงเดือนของรายงาน (ม.ค. – เดือนนี้)
+    เทียบเท่า build_registry ของหน้าเว็บ แต่มาจากบรรทัดใบเบิก จึงตัดช่วงรายวันได้
     """
+    rows = {}
+    for r in (
+        _lines(company_ids, period.start, period.end)
+        .order_by()
+        .values("date", "branch_company_id", "machine_group_id", "kind")
+        .annotate(amount=Sum("amount"), litres=Sum("qty", filter=Q(kind=FUEL, unit=LITRE_UNIT)))
+    ):
+        bucket = r["date"] if period.is_weekly else r["date"].replace(day=1)
+        key = (bucket, r["branch_company_id"], r["machine_group_id"])
+        row = rows.setdefault(
+            key,
+            {
+                "bucket": bucket,
+                "site_id": r["branch_company_id"],
+                "machine_group_id": r["machine_group_id"],
+                "amounts": defaultdict(float),
+                "latest": r["date"],
+            },
+        )
+        row["amounts"][r["kind"]] += float(r["amount"] or 0)
+        row["amounts"]["litres"] += float(r["litres"] or 0)
+        row["latest"] = max(row["latest"], r["date"])
+    return list(rows.values())
+
+
+def _buckets(period):
+    """[(วันที่, ป้าย)] ของตาราง/กราฟใน PDF: รายสัปดาห์ = 7 วัน รายเดือน = เดือนนั้น"""
+    if not period.is_weekly:
+        return [(period.start, thai_month_short(period.start))]
+    days = [period.start + timedelta(days=i) for i in range(7)]
+    return [
+        (d, f"{WEEKDAYS_SHORT_TH[d.weekday()]} {d.day} {MONTHS_SHORT_TH[d.month - 1]}")
+        for d in days
+    ]
+
+
+def dashboard_url(period, company_code, whole_year=False):
+    """ลิงก์หน้า Machine Maintenance ที่ตั้งตัวกรองตรงกับรายงาน (ยังไม่ login จะไปหน้า login ก่อน)
+
+    ตัวกรองของหน้าเว็บเป็นรายเดือน: สัปดาห์ที่คร่อมสองเดือนเปิดทั้งสองเดือน (คร่อมปีเปิดเฉพาะปีใหม่)
+    whole_year: ต้นปีถึงเดือนของรายงาน
+    page=machine: บอกหน้า auto-login ว่าไม่ใช่ลิงก์รุ่นเก่าที่ "/" ยังเป็นหน้า Maintenance
+    """
+    first = period.start.month if period.start.year == period.year else 1
     params = {
         "company": company_code,
         "year": period.year,
-        "month_from": 1 if whole_year else period.month,
+        "month_from": 1 if whole_year else first,
         "month_to": period.month,
+        "page": "machine",
     }
-    if car_dep is not None:
-        params["car_dep"] = car_dep
-    return f"{settings.FRONTEND_URL}/maintenance?{urlencode(params)}"
+    return f"{settings.FRONTEND_URL}/?{urlencode(params)}"
 
 
 def build_report(period, company_ids=None, now=None):
     """company_ids=None = ทุกบริษัท"""
     now = now or datetime.now()
-    if not company_ids:
-        company_ids = all_company_ids()
-    rows = list(
-        BaseBranchCompany.objects.filter(id__in=company_ids)
-        .order_by("id")
-        .values_list("name", "code")
-    )
-    companies = [name for name, _ in rows]
+    everything = all_company_ids()
+    company_ids = list(company_ids or everything)
+    branches = list(BaseBranchCompany.objects.filter(id__in=company_ids).order_by("id"))
     # บริษัทเดียวเปิดตรงบริษัทนั้น หลายบริษัทเปิด "ทั้งหมด" (ตามสิทธิ์ของคนที่ login)
-    company_code = rows[0][1] if len(rows) == 1 else ALL_COMPANIES
-    departments = [
-        section
-        for dep in BaseCarDepartment.objects.order_by("id")
-        if (section := build_department(dep, period, company_ids, now))
-    ]
-    for d in departments:
-        d["url"] = dashboard_url(period, company_code, d["id"])
+    company_code = branches[0].code if len(branches) == 1 else ALL_COMPANIES
+
+    cur = _site_amounts(company_ids, period.start, period.end)
+    prev = _site_amounts(company_ids, period.prev_start, period.prev_end)
+    has_tons = not period.is_weekly and not period.is_partial
+    tons = _site_tons(branches, period.start, period.end) if has_tons else {}
+    prev_tons = _site_tons(branches, period.prev_start, period.prev_end) if has_tons else {}
+
+    sites = []
+    for b in branches:
+        c, p = cur[b.id], prev[b.id]
+        t, pt = tons.get(b.id, 0), prev_tons.get(b.id, 0)
+        if not any(c.values()) and not any(p.values()) and not t and not pt:
+            continue
+        sites.append(
+            {
+                "id": b.id,
+                "name": b.name or b.code,
+                "business": b.business,
+                "url": dashboard_url(period, b.code),
+                "maintenance": _pair(_maintenance(c), _maintenance(p)),
+                "fuel": _pair(c[FUEL], p[FUEL]),
+                "litres": _pair(c["litres"], p["litres"]),
+                "explosive": _pair(c[EXPLOSIVE], p[EXPLOSIVE]),
+                "baht_per_ton": _pair(
+                    _baht_per_ton([(_maintenance(c), t)]), _baht_per_ton([(_maintenance(p), pt)])
+                ),
+            }
+        )
+    # ลำดับเดียวกับหน้าเว็บ: กลุ่มธุรกิจ แล้วค่าซ่อมมากไปน้อย
+    sites.sort(key=lambda s: (BUSINESS_ORDER.index(s["business"]), -s["maintenance"]["value"]))
+
+    def total(key):
+        return _pair(sum(c[key] for c in cur.values()), sum(p[key] for p in prev.values()))
+
+    kinds = {k: total(k) for k in KINDS}
     return {
         "period": period,
-        "company_ids": list(company_ids),
-        "companies": [c for c in companies if c],
-        "all_companies": set(company_ids) == set(all_company_ids()),
-        "departments": departments,
+        "company_ids": company_ids,
+        "companies": [b.name for b in branches if b.name],
+        "all_companies": set(company_ids) == set(everything),
+        # เต็มเดือนแต่ยังไม่มียอดตันเลย ไม่ต้องแสดงคอลัมน์บาท/ตันว่าง ๆ
+        "has_tons": any(tons.values()) or any(prev_tons.values()),
+        "totals": {
+            "maintenance": _pair(
+                sum(kinds[k]["value"] for k in MAINTENANCE_KINDS),
+                sum(kinds[k]["prev"] for k in MAINTENANCE_KINDS),
+            ),
+            "fuel": kinds[FUEL],
+            "litres": total("litres"),
+            "explosive": kinds[EXPLOSIVE],
+            "baht_per_ton": _pair(
+                _baht_per_ton([(_maintenance(cur[b.id]), tons.get(b.id, 0)) for b in branches]),
+                _baht_per_ton(
+                    [(_maintenance(prev[b.id]), prev_tons.get(b.id, 0)) for b in branches]
+                ),
+            ),
+        },
+        "businesses": [
+            {
+                "name": BusinessGroup(code).label,
+                "sites": [s for s in sites if s["business"] == code],
+            }
+            for code in BUSINESS_ORDER
+            if any(s["business"] == code for s in sites)
+        ],
+        # รายงานผู้บริหาร PDF
+        "issue_rows": _issue_rows(company_ids, period),
+        "buckets": _buckets(period),
+        "bucket_name": "รายวัน" if period.is_weekly else "รายเดือน",
+        "machine_groups": dict(MachineGroup.objects.values_list("id", "name")),
         "url": dashboard_url(period, company_code),
         "year_url": dashboard_url(period, company_code, whole_year=True),
         "year_label": (
@@ -289,4 +223,8 @@ def build_report(period, company_ids=None, now=None):
         ),
         "generated_at": now,
         "last_synced_at": last_synced_at(),
+        # ใบเบิกล่าสุดที่มี: ถ้าเก่ากว่าสิ้นช่วง ยอดของช่วงนี้ยังไม่ครบ
+        "latest_issue": IssueLine.objects.filter(branch_company_id__in=company_ids).aggregate(
+            latest=Max("date")
+        )["latest"],
     }
