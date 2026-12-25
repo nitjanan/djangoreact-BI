@@ -7,13 +7,15 @@ A4 แนวนอน หน้าแรกภาพรวม (การ์ด�
 ต่างจากหน้าเว็บเฉพาะช่วงที่ไม่ใช่เต็มเดือน: รายสัปดาห์แสดง "ยอดรายวัน" แทน "ยอดรายเดือน"
 """
 
+import atexit
 import os
+import shutil
 import tempfile
 from collections import defaultdict
 from functools import lru_cache
 from pathlib import Path
 
-from fontTools.ttLib import TTCollection
+from fontTools.ttLib import TTCollection, TTLibError
 from fpdf import FPDF
 
 from .period import BUDDHIST_ERA_OFFSET, thai_date
@@ -92,28 +94,20 @@ def grouped(rows, key):
 def font_files():
     """(ปกติ, หนา, ตัวคูณขนาด): Angsana New ของ Windows เหมือนหน้าเว็บ ไม่มีใช้ IBM Plex Sans Thai
 
-    fpdf2 อ่านไฟล์ .ttc ไม่ได้ จึงแยกฟอนต์ออกมาไว้ในโฟลเดอร์ชั่วคราว
+    fpdf2 อ่านไฟล์ .ttc ไม่ได้ จึงแยกฟอนต์ออกมาไว้ในโฟลเดอร์ชั่วคราวของโปรเซสนี้เอง (ลบเมื่อจบ)
+    ไม่ใช้ไฟล์ที่มีอยู่แล้วใน temp เพราะโปรแกรมอื่นอาจวางไฟล์ปลอมไว้
     Plex ตัวใหญ่กว่า Angsana มากที่ขนาด pt เท่ากัน จึงย่อลง
     """
     source = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "angsana.ttc"
     try:
-        stamp = int(source.stat().st_mtime)
-        names = {"Angsana New": "regular", "Angsana New Bold": "bold"}
-        files = {
-            full: Path(tempfile.gettempdir()) / f"stg-report-angsana-{style}-{stamp}.ttf"
-            for full, style in names.items()
-        }
-        if not all(f.exists() for f in files.values()):
-            for font in TTCollection(source).fonts:
-                target = files.get(font["name"].getDebugName(4))
-                if target:
-                    # เขียนชื่อชั่วคราวก่อนแล้วค่อยเปลี่ยนชื่อ งานที่รันพร้อมกันจะไม่อ่านไฟล์ครึ่งเดียว
-                    partial = target.with_suffix(f".{os.getpid()}")
-                    font.save(partial)
-                    os.replace(partial, target)
-        if all(f.exists() for f in files.values()):
-            return files["Angsana New"], files["Angsana New Bold"], 1.0
-    except OSError:
+        fonts = {f["name"].getDebugName(4): f for f in TTCollection(source).fonts}
+        folder = Path(tempfile.mkdtemp(prefix="stg-report-fonts-"))
+        atexit.register(shutil.rmtree, folder, ignore_errors=True)
+        regular, bold = folder / "regular.ttf", folder / "bold.ttf"
+        fonts["Angsana New"].save(regular)
+        fonts["Angsana New Bold"].save(bold)
+        return regular, bold, 1.0
+    except (OSError, KeyError, TTLibError):
         pass
     return (
         FONT_DIR / "IBMPlexSansThai-Regular.ttf",
